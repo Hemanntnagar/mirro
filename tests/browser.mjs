@@ -117,6 +117,13 @@ try {
   const ms = performance.now() - start;
   console.log("2000 object browser load", Math.round(ms), "ms");
   assert.ok(ms < 2000);
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.locator("[data-tool=sticky]").waitFor();
+  assert.equal(await p.locator("#status").getAttribute("role"), "status");
+  assert.equal(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+  );
 } finally {
   await browser.close();
 }

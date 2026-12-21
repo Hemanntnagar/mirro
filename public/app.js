@@ -115,9 +115,11 @@ async function api(path, method = "GET", data) {
     if (response) return parse(response);
   }
   return fetch("/api/" + path, {
+    signal: AbortSignal.timeout(20000),
     method,
     headers: {
       "Content-Type": "application/json",
+      ...(path.startsWith("auth/") ? { "X-Mirro-Session": "browser" } : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
@@ -209,6 +211,7 @@ const palette = [
 function endpoints(o) {
   const a = objs.get(o.from),
     b = objs.get(o.to);
+  /** @returns {[number, number]} */
   const center = (n, x, y) =>
     n && !n.deleted ? [n.x + n.w / 2, n.y + n.h / 2] : [x, y];
   const start = center(a, o.x, o.y),
@@ -269,6 +272,8 @@ function render() {
     if (!el) {
       el = document.createElement("div");
       el.dataset.id = o.id;
+      el.tabIndex = 0;
+      el.setAttribute("role", "group");
       layer.append(el);
     }
     if (editing === o.id) continue;
@@ -285,6 +290,10 @@ function render() {
     ].join("|");
     if (el.renderKey === key) continue;
     el.renderKey = key;
+    el.setAttribute(
+      "aria-label",
+      o.type + " " + (o.text || "") + (canEdit() ? ", Enter to edit" : ""),
+    );
     el.className = "object " + o.type + (selected.has(o.id) ? " selected" : "");
     Object.assign(el.style, {
       left: x + "px",
@@ -395,7 +404,14 @@ function merge(update) {
   confirmed.set(o.id, o);
 }
 async function syncNow() {
-  if (syncBusy || !initialized || !board || drag) return;
+  if (
+    (document.hidden && !queue.length) ||
+    syncBusy ||
+    !initialized ||
+    !board ||
+    drag
+  )
+    return;
   syncBusy = true;
   const thisBoard = board;
   try {
@@ -421,7 +437,14 @@ async function syncNow() {
     status(queue.length ? "Syncing…" : "All changes saved");
   } catch (e) {
     online = false;
-    status("Offline · saved locally", false);
+    status(
+      e.status === 401
+        ? "Session expired · sign in"
+        : e.status
+          ? "Sync failed · " + e.message
+          : "Offline · changes pending",
+      false,
+    );
   } finally {
     syncBusy = false;
   }
@@ -531,6 +554,7 @@ function editText(id) {
   el.renderKey = null;
   el.innerHTML = "";
   const t = document.createElement("textarea");
+  t.setAttribute("aria-label", "Object text");
   t.value = o.text || "";
   el.append(t);
   t.focus();
@@ -546,6 +570,7 @@ function editText(id) {
     if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();
       t.blur();
+      el.focus();
     }
   });
 }
@@ -712,14 +737,36 @@ $("#duplicate").onclick = () => {
   selected = new Set(edits.map((e) => e.id));
   render();
 };
+let modalTrigger;
 function modal(title, html) {
+  if ($("#modal").classList.contains("hidden"))
+    modalTrigger = document.activeElement;
   $("#modalTitle").textContent = title;
   $("#modalBody").innerHTML = html;
   $("#modal").classList.remove("hidden");
+  (
+    $("#modalBody input, #modalBody textarea, #modalBody button") ||
+    $("#modalClose")
+  ).focus();
 }
 function closeModal() {
   $("#modal").classList.add("hidden");
+  modalTrigger?.focus?.();
+  modalTrigger = null;
 }
+$("#modal").onkeydown = (e) => {
+  if (e.key === "Escape") closeModal();
+  if (e.key !== "Tab") return;
+  const controls = $$(
+    "#modal button:enabled,#modal input:enabled,#modal select:enabled,#modal textarea:enabled,#modal a[href]",
+  ).filter((el) => el.getClientRects().length);
+  const first = controls[0],
+    last = controls.at(-1);
+  if (document.activeElement === (e.shiftKey ? first : last)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+};
 $("#modalClose").onclick = closeModal;
 $("#modal").onclick = (e) => {
   if (e.target === $("#modal")) closeModal();
@@ -757,11 +804,33 @@ $("#color").onclick = () => {
 };
 document.addEventListener("keydown", (e) => {
   if (
+    !(e.target instanceof Element) ||
     e.target.matches("input,textarea,select") ||
     !$("#modal").classList.contains("hidden")
   )
     return;
   const key = e.key.toLowerCase();
+  if (key === "enter" && canEdit() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const target = e.target.closest(".object");
+    if (target instanceof HTMLElement) {
+      e.preventDefault();
+      selected = new Set([target.dataset.id]);
+      editText(target.dataset.id);
+      return;
+    }
+    if (
+      ["sticky", "text", "rect", "ellipse", "frame"].includes(tool) &&
+      !e.target.closest("button,a")
+    ) {
+      e.preventDefault();
+      const id = newObject(tool, {
+        x: (scene.clientWidth / 2 - camera.x) / camera.z,
+        y: (scene.clientHeight / 2 - camera.y) / camera.z,
+      });
+      editText(id);
+      return;
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && key === "z") {
     e.preventDefault();
     e.shiftKey ? redo() : undo();
@@ -1020,7 +1089,7 @@ async function runAI(kind) {
       prompt: $("#prompt").value,
       ids: [...selected],
     });
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 250; i++) {
       await new Promise((r) => setTimeout(r, 500));
       if (board !== jobBoard) return;
       const j = await api(bp("ai/" + id));
@@ -1044,7 +1113,8 @@ async function runAI(kind) {
         fit();
         return;
       }
-      if (j.status === "failed") throw Error("Facilitator failed");
+      if (j.status === "failed")
+        throw Error(j.result?.error || "Facilitator failed");
     }
     throw Error("Job still running. Check the board shortly.");
   } catch (e) {
@@ -1190,11 +1260,15 @@ $("#export").onclick = () => {
       img = new Image();
     img.onload = () => {
       const c = document.createElement("canvas");
-      c.width = Math.min(s.width, 8000);
-      c.height = Math.min(s.height, 8000);
+      const scale = Math.min(1, 8000 / s.width, 8000 / s.height);
+      c.width = Math.max(1, Math.round(s.width * scale));
+      c.height = Math.max(1, Math.round(s.height * scale));
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      c.toBlob((b) => download(b, "mirro-board.png"));
+      c.toBlob((b) =>
+        b ? download(b, "mirro-board.png") : toast("PNG export failed"),
+      );
     };
+    img.onerror = () => toast("PNG export failed");
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s.xml);
   };
   $("#exportPDF").onclick = () => {
@@ -1210,6 +1284,8 @@ $("#help").onclick = () =>
   modal(
     "Keyboard shortcuts",
     [
+      "N then Enter — Add a note at the center",
+      "Tab then Enter — Edit a focused object",
       "V — Select",
       "H — Pan",
       "N — Sticky note",
@@ -1357,11 +1433,63 @@ $("#profile").onclick = () => {
     "Account",
     "<p>Signed in as <b>" +
       esc(user?.name) +
-      '</b></p><label>Name (for new account)</label><input id="authName" placeholder="Your name"><label>Email</label><input id="email" type="email"><label>Password</label><input id="password" type="password"><div class="row"><button id="login" class="primary">Sign in</button><button id="register" class="primary">Register</button></div><button id="signout" class="full">Sign out</button>',
+      '</b></p><label for="authName">Name (for new account)</label><input id="authName" placeholder="Your name"><label for="email">Email</label><input id="email" type="email"><label for="password">Password</label><input id="password" type="password"><div class="row"><button id="login" class="primary">Sign in</button><button id="register" class="primary">Register and keep boards</button></div><button id="signout" class="full">Sign out</button>',
   );
+  const registered = !!user?.email;
+  $("#register").hidden = registered;
+  const recovery = document.createElement("button");
+  recovery.className = "full";
+  recovery.textContent = registered
+    ? "Create recovery code"
+    : "Reset password with code";
+  $("#modalBody").append(recovery);
+  recovery.onclick = () => {
+    modal(
+      registered ? "Create recovery code" : "Reset password",
+      (registered
+        ? "<p>This replaces your previous code.</p>"
+        : '<label for="recoveryCode">Recovery code</label><input id="recoveryCode" autocomplete="off">') +
+        '<label for="recoveryPassword">' +
+        (registered ? "Current" : "New") +
+        ' password</label><input id="recoveryPassword" type="password"><button class="primary full" id="submitRecovery">Continue</button>',
+    );
+    const submit = $("#submitRecovery");
+    submit.onclick = async () => {
+      submit.disabled = true;
+      try {
+        const result = await api(
+          registered ? "auth/recovery-code" : "auth/recover",
+          "POST",
+          {
+            password: $("#recoveryPassword").value,
+            code: $("#recoveryCode")?.value.trim(),
+          },
+        );
+        if (registered)
+          modal(
+            "Save your one-time code",
+            '<p>Store this privately. You will only see it once.</p><input aria-label="Recovery code" readonly value="' +
+              esc(result.code) +
+              '">',
+          );
+        else {
+          closeModal();
+          toast("Password reset. Sign in with your new password.");
+        }
+      } catch (e) {
+        submit.disabled = false;
+        toast(e.message);
+      }
+    };
+  };
   const authenticate = async (route) => {
+    if (queue.length)
+      return toast("Wait for your edits to sync before switching accounts.");
+    const buttons = [$("#login"), $("#register")];
+    buttons.forEach((b) => (b.disabled = true));
     try {
       const r = await api("auth/" + route, "POST", {
+        keepGuest: route === "register" && !!user && !user.email,
         name: $("#authName").value,
         email: $("#email").value,
         password: $("#password").value,
@@ -1370,12 +1498,29 @@ $("#profile").onclick = () => {
       localStorage.removeItem("mirro-board");
       location.href = "/";
     } catch (e) {
+      buttons.forEach((b) => (b.disabled = false));
       toast(e.message);
     }
   };
   $("#login").onclick = () => authenticate("login");
   $("#register").onclick = () => authenticate("register");
-  $("#signout").onclick = () => {
+  $("#signout").onclick = async () => {
+    if (queue.length)
+      return toast("Wait for your edits to sync before signing out.");
+    try {
+      await api("auth/logout", "POST");
+    } catch (e) {
+      if (e.status !== 401) return toast("Sign out failed. Please retry.");
+    }
+    initialized = false;
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("mirro-offline-" + user.id + "-")) {
+        try {
+          if (!JSON.parse(localStorage.getItem(key)).queue?.length)
+            localStorage.removeItem(key);
+        } catch {}
+      }
+    }
     localStorage.removeItem("mirro-token");
     localStorage.removeItem("mirro-board");
     location.href = "/";
@@ -1435,6 +1580,16 @@ async function init() {
     toast(e.message);
   }
 }
+window.addEventListener("storage", (e) => {
+  if (e.key === "mirro-token" && e.newValue !== token) {
+    initialized = false;
+    status("Account changed in another tab. Reload to continue.", false);
+    scene.inert = true;
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncNow();
+});
 setInterval(syncNow, 650);
 setInterval(presence, 500);
 window.addEventListener("resize", render);

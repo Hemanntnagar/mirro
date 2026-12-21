@@ -7,6 +7,7 @@ if (!process.env.BASE_URL) {
   const server = spawn(process.execPath, ["scripts/local.mjs"], {
     env: {
       ...process.env,
+      OPENAI_API_KEY: "",
       PORT: String(port),
       DB_FILE: ":memory:",
       EVAL_ENABLED: "true",
@@ -14,6 +15,7 @@ if (!process.env.BASE_URL) {
     stdio: ["ignore", "pipe", "pipe"],
   });
   await new Promise((resolve, reject) => {
+    server.stderr.pipe(process.stderr);
     server.stdout.on("data", (x) => {
       if (x.toString().includes("ready")) resolve();
     });
@@ -44,6 +46,154 @@ test("roles, simultaneous independent edits, offline conflict merge, history, AI
         viewer_token,
       } = ev.data,
       b = "boards/" + board_id;
+    for (const path of ["health", "ready"])
+      assert.equal((await call(path)).status, 200);
+    const browserGuest = await fetch(base + "/api/auth/guest", {
+      method: "POST",
+      headers: { "X-Mirro-Session": "browser", Origin: new URL(base).origin },
+    });
+    assert.equal(browserGuest.status, 200);
+    assert.match(
+      browserGuest.headers.get("set-cookie"),
+      /HttpOnly; SameSite=Strict/,
+    );
+    assert.match((await browserGuest.json()).token, /^browser\./);
+    const guest = (await call("auth/guest", "POST", null, {})).data;
+    const owned = (await call("boards", "POST", guest.token, {})).data.id;
+    const signup = {
+      email: crypto.randomUUID() + "@example.org",
+      password: crypto.randomUUID(),
+      keepGuest: true,
+    };
+    const upgraded = await call("auth/register", "POST", guest.token, signup);
+    assert.equal(upgraded.status, 201);
+    assert.equal(upgraded.data.user.id, guest.user.id);
+    assert.equal((await call("me", "GET", guest.token)).status, 401);
+    const code = (
+      await call("auth/recovery-code", "POST", upgraded.data.token, {
+        password: signup.password,
+      })
+    ).data.code;
+    const reset = { code, password: crypto.randomUUID() };
+    assert.equal((await call("auth/recover", "POST", null, reset)).status, 200);
+    assert.equal((await call("auth/recover", "POST", null, reset)).status, 401);
+    assert.equal((await call("me", "GET", upgraded.data.token)).status, 401);
+    const restored = await call("auth/login", "POST", null, {
+      email: signup.email,
+      password: reset.password,
+    });
+    assert.equal(
+      (await call("boards/" + owned, "GET", restored.data.token)).data.role,
+      "owner",
+    );
+    const credentials = {
+      email: crypto.randomUUID() + "@example.org",
+      password: crypto.randomUUID(),
+    };
+    const account = await call("auth/register", "POST", null, credentials);
+    assert.equal(account.status, 201);
+    assert.equal((await call(b, "GET", account.data.token)).status, 403);
+    assert.equal(
+      (await call("auth/register", "POST", null, credentials)).status,
+      409,
+    );
+    assert.equal(
+      (
+        await call("auth/login", "POST", null, {
+          ...credentials,
+          password: "wrong",
+        })
+      ).status,
+      401,
+    );
+    const login = await call("auth/login", "POST", null, {
+      ...credentials,
+      email: " " + credentials.email.toUpperCase() + " ",
+    });
+    assert.equal(login.status, 200);
+    assert.equal(
+      (await call("me", "GET", login.data.token)).data.id,
+      account.data.user.id,
+    );
+    assert.equal(
+      (await call("auth/logout", "POST", login.data.token)).status,
+      200,
+    );
+    assert.equal((await call("me", "GET", login.data.token)).status, 401);
+    assert.equal(
+      (await call(b + "/sync?since=-1", "GET", owner_token)).status,
+      400,
+    );
+    assert.equal((await call(b + "/ai", "GET", owner_token)).status, 405);
+    assert.equal(
+      (await call(b + "/sync", "POST", owner_token, null)).status,
+      400,
+    );
+    const bad = Array.from({ length: 50 }, (_, i) => ({
+      id: String(i),
+      patch: { x: i, y: i },
+    }));
+    bad.push(null);
+    assert.equal(
+      (await call(b + "/sync", "POST", owner_token, { edits: bad })).status,
+      400,
+    );
+    assert.deepEqual(
+      (await call(b + "/objects", "GET", owner_token)).data.objects,
+      [],
+    );
+    const t = account.data.token;
+    const workspace = (
+      await call("workspaces", "POST", t, { name: "Planning" })
+    ).data.id;
+    assert.equal(
+      (await call("workspaces", "GET", t)).data.workspaces[0].id,
+      workspace,
+    );
+    assert.equal(
+      (await call("boards", "POST", viewer_token, { workspace })).status,
+      403,
+    );
+    for (const [template, count] of [
+      ["retro", 3],
+      ["journey", 5],
+      ["demo", null],
+    ]) {
+      const createdBoard = await call("boards", "POST", t, {
+        workspace,
+        template,
+      });
+      assert.equal(createdBoard.status, 201);
+      const path = "boards/" + createdBoard.data.id;
+      const state = (await call(path + "?initial=1", "GET", t)).data;
+      assert.equal(state.role, "owner");
+      if (count) assert.equal(state.initial.objects.length, count);
+      else assert.ok(state.initial.objects.length);
+      assert.equal(
+        (await call(path, "PATCH", t, { name: "Review" })).data.name,
+        "Review",
+      );
+      assert.equal(
+        (await call(path + "/members", "GET", t)).data.members.length,
+        1,
+      );
+      const link = await call(path + "/share", "POST", t, { role: "viewer" });
+      assert.equal(
+        (await call("invite/" + link.data.code, "POST", t)).data.role,
+        "owner",
+      );
+    }
+    assert.equal((await call("boards", "GET", t)).data.boards.length, 3);
+    assert.deepEqual(
+      (await call("notifications", "POST", t)).data.notifications,
+      [],
+    );
+    const presence = await call(b + "/presence", "POST", owner_token, {
+      client: "desktop",
+      x: 23,
+      y: 44,
+    });
+    assert.equal(presence.data.users[0].x, 23);
     const created = await call(b + "/objects", "POST", owner_token, {
       type: "sticky",
       x: 1,
@@ -221,9 +371,9 @@ test("roles, simultaneous independent edits, offline conflict merge, history, AI
       const r = await call(b + "/sync", "POST", editor_token, { edits });
       assert.equal(r.status, 200);
     }
-    const t = performance.now(),
+    const loadStart = performance.now(),
       loaded = await call(b + "/objects", "GET", viewer_token),
-      ms = performance.now() - t;
+      ms = performance.now() - loadStart;
     assert.equal(loaded.data.objects.length, 2001);
     assert.ok(ms < 2000);
     console.log(
@@ -232,6 +382,26 @@ test("roles, simultaneous independent edits, offline conflict merge, history, AI
       "seed ms:",
       Date.now() - start,
     );
+    // Force compaction, then resume a stale offline reader.
+    for (let chunk = 0; chunk < 6; chunk++) {
+      const edits = Array.from({ length: 100 }, (_, i) => ({
+        id: "bulk-0",
+        op: "post-load-" + chunk + "-" + i,
+        patch: { text: "revision " + chunk + "." + i },
+      }));
+      assert.equal(
+        (await call(b + "/sync", "POST", editor_token, { edits })).status,
+        200,
+      );
+    }
+    const resumed = (await call(b + "/sync?since=1", "GET", viewer_token)).data;
+    assert.equal(resumed.reset, true);
+    assert.equal(
+      resumed.objects.find((o) => o.id === "bulk-0").text,
+      "revision 5.99",
+    );
+    const history = (await call(b + "/versions", "GET", owner_token)).data;
+    assert.ok(history.versions.some((v) => v.name === "Automatic checkpoint"));
   } finally {
     globalThis.localServer?.kill();
   }
