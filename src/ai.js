@@ -4,6 +4,7 @@ export function draft(kind, objects, prompt, ids) {
     (o) => o.type === "sticky" && (!ids?.length || ids.includes(o.id)),
   );
   if (kind === "cluster") {
+    /** @type {[string, RegExp, string][]} */
     const rules = [
       [
         "Performance",
@@ -21,7 +22,7 @@ export function draft(kind, objects, prompt, ids) {
     const groups = Object.create(null);
     const terms = (n) => [
       ...new Set(
-        (n.text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []).filter(
+        ((n.text || "").toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []).filter(
           (t) =>
             ![
               "with",
@@ -104,18 +105,16 @@ export function draft(kind, objects, prompt, ids) {
         text: text.slice(0, 70),
         color: "#e7edfd",
       }));
-      const edges = nodes
-        .slice(1)
-        .map((node, i) => ({
-          type: "connector",
-          from: nodes[i].id,
-          to: node.id,
-          x: nodes[i].x + 190,
-          y: top + 47,
-          w: 70,
-          h: 0,
-          text: "",
-        }));
+      const edges = nodes.slice(1).map((node, i) => ({
+        type: "connector",
+        from: nodes[i].id,
+        to: node.id,
+        x: nodes[i].x + 190,
+        y: top + 47,
+        w: 70,
+        h: 0,
+        text: "",
+      }));
       return {
         edits: [...nodes, ...edges],
         summary: "Connected " + nodes.length + " editable steps.",
@@ -266,6 +265,7 @@ export async function facilitate(env, kind, objects, prompt, ids) {
       },
       body: JSON.stringify({
         model: env.OPENAI_MODEL || "gpt-4o-mini",
+        max_completion_tokens: 4096,
         response_format: { type: "json_object" },
         messages: [
           {
@@ -279,7 +279,19 @@ export async function facilitate(env, kind, objects, prompt, ids) {
               kind,
               prompt,
               ids,
-              objects: context.slice(0, 200),
+              objects: context
+                .slice(0, 200)
+                .map(({ id, type, x, y, w, h, text, from, to }) => ({
+                  id,
+                  type,
+                  x,
+                  y,
+                  w,
+                  h,
+                  text: String(text ?? "").slice(0, 400),
+                  from,
+                  to,
+                })),
             }),
           },
         ],
@@ -299,9 +311,14 @@ export async function facilitate(env, kind, objects, prompt, ids) {
       if (!result.comments?.length) throw Error("Missing comments");
       return {
         summary: result.summary,
-        comments: result.comments.filter((c) =>
-          context.some((o) => o.id === c.object),
-        ),
+        comments: result.comments
+          .slice(0, 50)
+          .filter(
+            (c) =>
+              typeof c?.text === "string" &&
+              c.text.length <= 2000 &&
+              context.some((o) => o.id === c.object),
+          ),
         edits: [],
         provider: "OpenAI",
       };

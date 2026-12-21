@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs";
 pg.types.setTypeParser(20, Number);
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
+  allowExitOnIdle: true,
   max: 6,
+  statement_timeout: 15000,
   connectionTimeoutMillis: 10000,
 });
+pool.on("error", () => console.error("Idle database connection failed"));
 let ready;
 async function transaction(fn) {
   const client = await pool.connect();
@@ -22,6 +25,7 @@ async function transaction(fn) {
   }
 }
 export async function connect() {
+  if (!process.env.DATABASE_URL) throw Error("DATABASE_URL required");
   ready ??= transaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(8675309)");
     const schema = readFileSync(
@@ -33,6 +37,12 @@ export async function connect() {
       .replaceAll("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
       .replaceAll("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ");
     await client.query(schema);
+    await client.query(
+      readFileSync(process.cwd() + "/drizzle/0002_limits.sql", "utf8"),
+    );
+    await client.query(
+      readFileSync(process.cwd() + "/drizzle/0001_indexes.sql", "utf8"),
+    );
   }).catch((e) => {
     ready = null;
     throw e;
@@ -41,6 +51,16 @@ export async function connect() {
   return DB;
 }
 const DB = {
+  async objectList(board) {
+    const { rows } = await pool.query(
+      `SELECT coalesce(json_agg(item)::text,'[]') AS data FROM (
+     SELECT ('{"id":'||to_json(object)::text||','||string_agg(to_json(field)::text||':'||value,',')||'}')::json AS item
+     FROM cells WHERE board=$1 GROUP BY object HAVING NOT bool_or(field='deleted' AND value='true')
+    ) objects`,
+      [board],
+    );
+    return rows[0].data;
+  },
   // Fetch the cursor and the visible snapshot in one statement snapshot.
   // One stamp covers all fields until an object receives a partial change.
   async initial(board) {

@@ -18,6 +18,7 @@
           window.initialBoard = {
             path,
             response: fetch("/api/" + path, {
+              signal: AbortSignal.timeout(15000),
               headers: { Authorization: "Bearer " + token },
             }).catch(() => null),
           };
@@ -37,7 +38,7 @@
         <div class="sep"></div>
         <button id="boardTitle" class="board-title">
           Product discovery <span class="chev">⌄</span></button
-        ><span class="save" id="status"
+        ><span class="save" id="status" role="status"
           ><span class="syncDot"></span> Connecting</span
         >
         <div class="spacer"></div>
@@ -249,12 +250,12 @@
           <div class="panel-content" id="sideContent"></div>
         </div>
       </main>
-      <div id="toast" class="toast hidden"></div>
-      <div id="modal" class="modal-overlay hidden">
+      <div id="toast" role="status" class="toast hidden"></div>
+      <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="modal-overlay hidden">
         <div class="modal">
           <div class="modal-head">
             <h2 id="modalTitle"></h2>
-            <button class="icon-btn" id="modalClose" data-icon="x"></button>
+            <button class="icon-btn" id="modalClose" aria-label="Close dialog" data-icon="x"></button>
           </div>
           <div id="modalBody"></div>
         </div>

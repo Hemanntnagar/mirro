@@ -1,0 +1,39 @@
+name: Mirro checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint && npm run typecheck && npm run build && node --check dist/server/index.js
+      - run: npm run coverage
+      - run: npm run test:d1
+      - run: npm test
+        env:
+          MIRRO_TEST_POSTGRES: '1'
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      - name: Chrome collaboration tests
+        run: |
+          PORT=38761 DB_FILE=:memory: EVAL_ENABLED=true node scripts/local.mjs &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:38761/api/ready
+          npm run browser
+          npm run journeys
+          npm run benchmark

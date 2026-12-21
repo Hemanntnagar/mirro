@@ -2,7 +2,7 @@
 
 [Open the live board](https://mirro-whiteboard.vercel.app) · [Source](https://github.com/Hemanntnagar/mirro)
 
-Open the app to get a guest workspace. Use the avatar to register or sign in. Click the Mirro logo to switch boards or create a workspace. Share creates a role-specific link. Open it in another browser profile to simulate another person.
+Open the app to get a guest workspace. Use the avatar to register and retain your guest boards, or sign in to another account. After registration, open Account and create a one-time recovery code. Save it privately. Click the Mirro logo to switch boards or create a workspace. Share creates a role-specific link valid for seven days. Open it in another browser profile to simulate another person.
 
 ## Walkthrough
 
@@ -23,10 +23,9 @@ npm test
 EVAL_ENABLED=true npm start
 ```
 
-Visit http://localhost:3000. PORT and DB_FILE override the port and SQLite file. To run the browser suite in another terminal, install playwright-core (tested with 1.57.0) and point BASE_URL at the running app.
+Visit http://localhost:3000. PORT and DB_FILE override the port and SQLite file. To run the browser suite in another terminal, point BASE_URL at the running app.
 
 ```sh
-npm install --no-save playwright-core@1.57.0
 BASE_URL=http://localhost:3000 node tests/browser.mjs
 ```
 
@@ -34,7 +33,7 @@ The API suite starts an in-memory instance unless BASE_URL is set. Both suites c
 
 ## Evaluation API
 
-Enable EVAL_ENABLED=true on the deployment. POST /api/eval/session returns board_id, owner_token, editor_token, commenter_token and viewer_token. Send Authorization: Bearer &lt;token&gt; on subsequent requests. Open /board/{board_id}?token={token} in an isolated profile for the corresponding browser identity. The app removes the token from the address bar after loading. Use share links for ordinary collaboration.
+Enable EVAL_ENABLED=true only in isolated development or preview environments. POST /api/eval/session returns board_id, owner_token, editor_token, commenter_token and viewer_token. Send Authorization: Bearer &lt;token&gt; on subsequent requests. Open /board/{board_id}?token={token} in an isolated profile for the corresponding browser identity. The app removes the token from the address bar after loading. Use share links for ordinary collaboration.
 
 | Method | Route | Body or response |
 | --- | --- | --- |
@@ -58,6 +57,8 @@ Object types are sticky, rect, ellipse, text, connector and frame. The server ch
 
 ## Deployment
 
-Import the repository into Vercel using Node 24. Attach a dedicated Neon database with DATABASE_URL. The function initializes tables from drizzle/0000_initial.sql. vercel.json routes board URLs to the static client and API paths to api/index.js. Set EVAL_ENABLED=true only for grading. Disable it afterwards. The build script also emits a standalone Worker bundle for a separately provisioned D1 binding. The live site uses PostgreSQL.
+Import the repository into Vercel using Node 24. Attach a dedicated Neon database with DATABASE_URL. The function initializes tables from drizzle/0000_initial.sql. vercel.json routes board URLs to the static client and API paths to api/index.js. The Vercel production entry point disables evaluation. The build script also emits a standalone Worker bundle for a separately provisioned D1 binding. The live site uses PostgreSQL.
 
-Before opening unrestricted public signup at scale, add abuse controls for guest creation, evaluation sessions and AI usage, session expiry, retention policies and a background job queue with retries.
+## Release review
+
+Read [the engineering report](ENGINEERING_REPORT.md) before release. See [architecture](ARCHITECTURE.md), [API](API_DOCUMENTATION.md), [security](SECURITY.md), [tests](TESTING.md), [deployment](DEPLOYMENT.md) and [changes](CHANGELOG.md). To load local configuration explicitly, copy .env.example to .env and run `node --env-file=.env scripts/local.mjs`. Keep evaluation disabled outside isolated tests.

@@ -7,7 +7,15 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/local.mjs",
     "test": "node --test tests/*.test.mjs",
-    "dev": "node scripts/local.mjs"
+    "dev": "node scripts/local.mjs",
+    "typecheck": "tsc",
+    "lint": "prettier --check src api scripts tests public/app.js",
+    "browser": "node tests/browser.mjs",
+    "coverage": "node --experimental-test-coverage --test-coverage-include='src/*.js' --test tests/*.test.mjs",
+    "test:postgres": "bash tests/postgres.sh",
+    "test:d1": "node tests/d1.mjs",
+    "journeys": "node tests/journeys.mjs",
+    "benchmark": "node tests/load.mjs"
   },
   "engines": {
     "node": ">=24"
@@ -15,5 +23,15 @@
   "dependencies": {
     "@vercel/functions": "^4.0.6",
     "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
+    "miniflare": "^4.20260730.0",
+    "playwright-core": "^1.57.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "web-vitals": "^6.2.3"
   }
 }
