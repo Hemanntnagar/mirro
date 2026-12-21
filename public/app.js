@@ -1,66 +1,1433 @@
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-const paths={cursor:'<path d="m5 3 14 10-7 1-3 7-4-18Z"/>',hand:'<path d="M8 13V5a2 2 0 0 1 4 0v7-9a2 2 0 0 1 4 0v9-6a2 2 0 0 1 4 0v10c0 4-3 6-7 6s-6-2-8-5l-2-4a2 2 0 0 1 3-2l2 2Z"/>',sticky:'<path d="M4 4h16v11l-5 5H4Z"/><path d="M15 20v-5h5"/>',rect:'<rect x="4" y="5" width="16" height="14" rx="2"/>',circle:'<circle cx="12" cy="12" r="8"/>',text:'<path d="M5 5h14M12 5v15M8 20h8"/>',arrow:'<path d="m4 19 15-15M10 4h9v9"/>',frame:'<path d="M8 3 6 21M18 3l-2 18M3 9h18M3 15h18"/>',comment:'<path d="M20 11a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 14-4Z"/>',mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',undo:'<path d="M4 11h10a6 6 0 0 1 0 12M4 11l5-5M4 11l5 5" transform="translate(0 -2)"/>',redo:'<path d="M20 11H10a6 6 0 0 0 0 12M20 11l-5-5M20 11l-5 5" transform="translate(0 -2)"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',expand:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3h.01"/>',sparkles:'<path d="m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Zm7 0v5m-2.5-2.5h5"/>',layers:'<path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',diagram:'<rect x="8" y="2" width="8" height="5" rx="1"/><rect x="2" y="17" width="8" height="5" rx="1"/><rect x="14" y="17" width="8" height="5" rx="1"/><path d="M12 7v5H6v5m6-5h6v5"/>',list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',x:'<path d="m6 6 12 12M18 6 6 18"/>',users:'<circle cx="10" cy="8" r="3"/><path d="M3 20v-3a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v3m1-15a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v3"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10m-8 13h4"/>',history:'<path d="M3 12a9 9 0 1 1 3 7M3 4v8h8m1-5v5l4 2"/>',palette:'<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 2-3h3a2 2 0 0 0 2-2 9 9 0 0 0-9-9Z"/><path d="M6 11h.01M9 6h.01M15 6h.01M18 10h.01"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',trash:'<path d="M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>'};
-const icon=n=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[n]||'')+'</svg>';
-$$('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon)));
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const random=()=>crypto.randomUUID(),qs=new URLSearchParams(location.search);
-let token=qs.get('token')||qs.get('access_token')||localStorage.getItem('mirro-token'),user,board=qs.get('board')||qs.get('board_id')||location.pathname.match(/\/boards?\/([^/]+)/)?.[1]||localStorage.getItem('mirro-board'),role='viewer',meta,objs=new Map(),selected=new Set(),cursor=0,queue=[],undoStack=[],redoStack=[],tool='select',camera={x:112,y:92,z:.91},drag=null,initialized=false,online=true,syncBusy=false,editing=null,client=random(),clock=0,lastMouse={x:0,y:0},color='#7055db',sideMode='',replyTo=null;
-const scene=$('#scene'),world=$('#world'),layer=$('#objects'),edges=$('#edges'),cursors=$('#cursors');
-let toastTimer;function toast(t){$('#toast').textContent=t;$('#toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.add('hidden'),3000)}
-const canEdit=()=>role==='owner'||role==='editor';
-function api(path,method='GET',data){return fetch('/api/'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})}).then(async r=>{const result=await r.json();if(!r.ok)throw Error(result.error||'Request failed');return result})}
-const bp=(path='')=>'boards/'+board+(path?'/'+path:'');
-function storeLocal(){if(board){try{localStorage.setItem('mirro-offline-'+board,JSON.stringify({objects:[...objs.values()],queue,cursor}))}catch{}}}
-function status(text,good=true){$('#status').innerHTML='<span class="syncDot" style="background:'+(good?'#44b88c':'#e3a542')+'"></span> '+esc(text)}
-function updateCamera(){world.style.transform='translate('+camera.x+'px,'+camera.y+'px) scale('+camera.z+')';$('#grid').style.backgroundSize=22*camera.z+'px '+22*camera.z+'px';$('#grid').style.backgroundPosition=camera.x+'px '+camera.y+'px';$('#zoom').textContent=Math.round(camera.z*100)+'%';render()}
-function pos(e){const r=scene.getBoundingClientRect();return{x:(e.clientX-r.left-camera.x)/camera.z,y:(e.clientY-r.top-camera.y)/camera.z}}
-function zoom(z,p={x:scene.clientWidth/2,y:scene.clientHeight/2}){z=Math.max(.15,Math.min(3,z));camera.x=p.x-(p.x-camera.x)*z/camera.z;camera.y=p.y-(p.y-camera.y)*z/camera.z;camera.z=z;updateCamera()}
-function fit(){const a=[...objs.values()].filter(o=>!o.deleted);if(!a.length){camera={x:112,y:92,z:1};return updateCamera()}const minX=Math.min(...a.map(o=>o.x||0)),minY=Math.min(...a.map(o=>o.y||0)),maxX=Math.max(...a.map(o=>(o.x||0)+Math.abs(o.w||0))),maxY=Math.max(...a.map(o=>(o.y||0)+Math.abs(o.h||0)));const w=scene.clientWidth-($('#assistant').classList.contains('hidden')?135:445),h=scene.clientHeight-150;camera.z=Math.max(.15,Math.min(1.2,w/(maxX-minX+50),h/(maxY-minY+50)));camera.x=100-minX*camera.z;camera.y=82-minY*camera.z;updateCamera()}
-const palette=['#ffe38f','#c9e7fc','#d9efb5','#ffc8d4','#ded5ff','#ffffff','#eef4ff','#f3f5fa'];
-function render(){const arr=[...objs.values()].filter(o=>!o.deleted),W=scene.clientWidth,H=scene.clientHeight;$('#objectCount').textContent=arr.length;$('#selectionBar').classList.toggle('hidden',!selected.size||!canEdit());let visible=new Set();let edgeHtml='';for(const o of arr){if(o.type==='connector'){const a=objs.get(o.from),b=objs.get(o.to);const x1=a&&!a.deleted?a.x+a.w/2:o.x,y1=a&&!a.deleted?a.y+a.h/2:o.y,x2=b&&!b.deleted?b.x+b.w/2:o.x+o.w,y2=b&&!b.deleted?b.y+b.h/2:o.y+o.h;edgeHtml+='<path data-id="'+esc(o.id)+'" d="M'+x1+' '+y1+' L'+x2+' '+y2+'" fill="none" stroke="'+(selected.has(o.id)?'#6657e5':'#66738d')+'" stroke-width="2" marker-end="url(#arrow)" style="pointer-events:stroke;cursor:pointer"/>';continue}
- const x=o.x||0,y=o.y||0,w=o.w||180,h=o.h||100;if(x*camera.z+camera.x>W+200||y*camera.z+camera.y>H+200||(x+w)*camera.z+camera.x< -200||(y+h)*camera.z+camera.y< -200)continue;visible.add(o.id);let el=layer.querySelector('[data-id="'+CSS.escape(o.id)+'"]');if(!el){el=document.createElement('div');el.dataset.id=o.id;layer.append(el)}if(editing===o.id)continue;el.className='object '+o.type+(selected.has(o.id)?' selected':'');Object.assign(el.style,{left:x+'px',top:y+'px',width:Math.max(18,w)+'px',height:Math.max(18,h)+'px',background:o.color||(o.type==='sticky'?'#ffe38f':o.type==='frame'?'#f3f5fa':'#eef4ff'),zIndex:o.type==='frame'?0:2});el.textContent=o.text||'';if(selected.has(o.id)&&canEdit()){const h=document.createElement('span');h.className='handle';el.append(h)}}for(const el of [...layer.children])if(!visible.has(el.dataset.id)&&editing!==el.dataset.id)el.remove();edges.innerHTML='<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="none" stroke="#66738d" stroke-width="1.5"/></marker></defs>'+edgeHtml;updateButtons()}
-function updateButtons(){$('#undo').disabled=!canEdit()||!undoStack.length;$('#redo').disabled=!canEdit()||!redoStack.length;$$('[data-tool]').forEach(b=>{b.classList.toggle('active',b.dataset.tool===tool);b.disabled=!canEdit()&&!['select','pan','comment'].includes(b.dataset.tool)||role==='viewer'&&b.dataset.tool==='comment'});$$('[data-ai],#generate,#voice').forEach(b=>b.disabled=!canEdit())}
-function updateLocal(edits){for(const e of edits){const old=objs.get(e.id)||{id:e.id};objs.set(e.id,{...old,...e.patch})}}
-function transact(edits,record=true){if(!canEdit())return toast('This board is read-only');if(!edits.length)return;if(record){const before=edits.map(e=>({id:e.id,patch:objs.has(e.id)?Object.fromEntries(Object.keys(e.patch).map(k=>[k,objs.get(e.id)[k]??(k==='deleted'?false:'')])):{deleted:true}}));undoStack.push({before,after:edits.map(e=>({id:e.id,patch:{...e.patch,...(!objs.has(e.id)?{deleted:false}:{})}}))});redoStack=[]}const stamped=edits.map(e=>({...e,op:random(),clock:clock=Math.max(clock+1,Date.now()*1000)}));updateLocal(stamped);queue.push(...stamped);storeLocal();render();syncNow()}
-function undo(){if(!canEdit()||!undoStack.length)return;const e=undoStack.pop();redoStack.push(e);transact(e.before,false);toast('Undid your last edit')}
-function redo(){if(!canEdit()||!redoStack.length)return;const e=redoStack.pop();undoStack.push(e);transact(e.after,false);toast('Redid your edit')}
-function merge(update){let o=objs.get(update.id)||{id:update.id,_stamps:{}};o._stamps??={};for(const [k,v] of Object.entries(update.patch)){if(!o._stamps[k]||update.stamp>o._stamps[k]){o[k]=v;o._stamps[k]=update.stamp}}objs.set(o.id,o)}
-async function syncNow(){if(syncBusy||!initialized||!board||drag)return;syncBusy=true;const thisBoard=board;try{if(queue.length&&canEdit()){const batch=queue.slice(0,60);await api(bp('sync'),'POST',{edits:batch});if(board!==thisBoard)return;queue.splice(0,batch.length)}const data=await api(bp('sync')+'?since='+cursor);if(board!==thisBoard)return;const changed=data.reset||data.updates?.length;if(data.reset)objs=new Map(data.objects.map(o=>[o.id,o]));else for(const update of data.updates||[])merge(update);cursor=data.cursor;updateLocal(queue);if(changed&&!drag)render();if(changed||queue.length)storeLocal();online=true;status(queue.length?'Syncing…':'All changes saved');}catch(e){online=false;status('Offline · saved locally',false)}finally{syncBusy=false}}
-async function presence(){if(!initialized)return;try{const p=await api(bp('presence'),'POST',{client,color,x:lastMouse.x,y:lastMouse.y});const people=p.users.filter(x=>x.client!==client);$('#avatars').innerHTML=people.slice(0,5).map(x=>'<div class="avatar" style="background:'+esc(x.color)+'22;color:'+esc(x.color)+'" title="'+esc(x.name)+'">'+esc(x.name[0]?.toUpperCase())+'</div>').join('');cursors.innerHTML=people.map(x=>'<div class="remote-cursor" style="left:'+x.x+'px;top:'+x.y+'px;color:'+esc(x.color)+'">'+icon('cursor')+'<span style="background:'+esc(x.color)+'">'+esc(x.name)+'</span></div>').join('')}catch{}}
-function setTool(t){tool=t;scene.style.cursor=t==='pan'?'grab':t==='select'?'default':'crosshair';updateButtons()}
-function newObject(type,p,extra={}){const id=random(),defaults={sticky:[175,145,'New idea',palette[0]],rect:[175,85,'Shape','#eef4ff'],ellipse:[135,100,'','#e4efff'],text:[230,85,'Text','#ffffff'],frame:[320,250,'New frame','#f3f5fa'],connector:[100,50,'','transparent']};const [w,h,text,color]=defaults[type];transact([{id,patch:{type,x:Math.round(p.x),y:Math.round(p.y),w,h,text,color,deleted:false,...extra}}]);selected=new Set([id]);setTool('select');render();return id}
-function editText(id){if(!canEdit())return;const o=objs.get(id),el=layer.querySelector('[data-id="'+CSS.escape(id)+'"]');if(!o||!el)return;editing=id;el.innerHTML='';const t=document.createElement('textarea');t.value=o.text||'';el.append(t);t.focus();t.select();const finish=()=>{if(editing!==id)return;editing=null;if(t.value!==o.text)transact([{id,patch:{text:t.value}}]);render()};t.addEventListener('blur',finish);t.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();t.blur()}})}
-let connectorStart=null;scene.addEventListener('pointerdown',e=>{if(e.target.closest('button,.panel,.board-tag,.selection-bar,textarea'))return;const p=pos(e),target=e.target.closest('[data-id]'),id=target?.dataset.id;if(e.button===1||tool==='pan'||e.altKey){drag={kind:'pan',sx:e.clientX,sy:e.clientY,x:camera.x,y:camera.y};scene.setPointerCapture(e.pointerId);return}
- if(tool==='comment'){if(id){selected=new Set([id]);showComments(id)}return}
- if(tool==='connector'&&canEdit()){if(!connectorStart){connectorStart={p,id};toast('Click the destination')}else{const a=connectorStart;newObject('connector',a.p,{w:p.x-a.p.x,h:p.y-a.p.y,from:a.id||'',to:id||''});connectorStart=null}return}
- if(tool!=='select'&&canEdit()){newObject(tool,p);return}
- if(!id){selected.clear();render();return}if(e.shiftKey){if(selected.has(id))selected.delete(id);else selected.add(id)}else if(!selected.has(id))selected=new Set([id]);render();if(!canEdit())return;const originals=[...selected].map(id=>({...objs.get(id)}));drag={kind:e.target.classList.contains('handle')?'resize':'move',sx:p.x,sy:p.y,originals,id};scene.setPointerCapture(e.pointerId)
+const $ = (s) => document.querySelector(s),
+  $$ = (s) => [...document.querySelectorAll(s)];
+const paths = {
+  cursor: '<path d="m5 3 14 10-7 1-3 7-4-18Z"/>',
+  hand: '<path d="M8 13V5a2 2 0 0 1 4 0v7-9a2 2 0 0 1 4 0v9-6a2 2 0 0 1 4 0v10c0 4-3 6-7 6s-6-2-8-5l-2-4a2 2 0 0 1 3-2l2 2Z"/>',
+  sticky: '<path d="M4 4h16v11l-5 5H4Z"/><path d="M15 20v-5h5"/>',
+  rect: '<rect x="4" y="5" width="16" height="14" rx="2"/>',
+  circle: '<circle cx="12" cy="12" r="8"/>',
+  text: '<path d="M5 5h14M12 5v15M8 20h8"/>',
+  arrow: '<path d="m4 19 15-15M10 4h9v9"/>',
+  frame: '<path d="M8 3 6 21M18 3l-2 18M3 9h18M3 15h18"/>',
+  comment: '<path d="M20 11a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 14-4Z"/>',
+  mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  undo: '<path d="M4 11h10a6 6 0 0 1 0 12M4 11l5-5M4 11l5 5" transform="translate(0 -2)"/>',
+  redo: '<path d="M20 11H10a6 6 0 0 0 0 12M20 11l-5-5M20 11l-5 5" transform="translate(0 -2)"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
+  expand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3h.01"/>',
+  sparkles:
+    '<path d="m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Zm7 0v5m-2.5-2.5h5"/>',
+  layers:
+    '<path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',
+  diagram:
+    '<rect x="8" y="2" width="8" height="5" rx="1"/><rect x="2" y="17" width="8" height="5" rx="1"/><rect x="14" y="17" width="8" height="5" rx="1"/><path d="M12 7v5H6v5m6-5h6v5"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  users:
+    '<circle cx="10" cy="8" r="3"/><path d="M3 20v-3a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v3m1-15a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v3"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10m-8 13h4"/>',
+  history: '<path d="M3 12a9 9 0 1 1 3 7M3 4v8h8m1-5v5l4 2"/>',
+  palette:
+    '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 2-3h3a2 2 0 0 0 2-2 9 9 0 0 0-9-9Z"/><path d="M6 11h.01M9 6h.01M15 6h.01M18 10h.01"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',
+  trash: '<path d="M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
+};
+const icon = (n) =>
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  (paths[n] || "") +
+  "</svg>";
+$$("[data-icon]").forEach((el) =>
+  el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)),
+);
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const random = () => crypto.randomUUID(),
+  qs = new URLSearchParams(location.search);
+let token =
+    qs.get("token") ||
+    qs.get("access_token") ||
+    localStorage.getItem("mirro-token"),
+  user,
+  board =
+    qs.get("board") ||
+    qs.get("board_id") ||
+    location.pathname.match(/\/boards?\/([^/]+)/)?.[1] ||
+    localStorage.getItem("mirro-board"),
+  role = "viewer",
+  meta,
+  confirmed = new Map(),
+  objs = new Map(),
+  selected = new Set(),
+  cursor = 0,
+  queue = [],
+  undoStack = [],
+  redoStack = [],
+  tool = "select",
+  camera = { x: 112, y: 92, z: 0.91 },
+  drag = null,
+  initialized = false,
+  online = true,
+  syncBusy = false,
+  editing = null,
+  client = random(),
+  clock = 0,
+  lastMouse = { x: 0, y: 0 },
+  color = ["#7055db", "#b34175", "#157c75", "#285ac7", "#ad5214"][
+    Math.floor(Math.random() * 5)
+  ],
+  sideMode = "",
+  replyTo = null;
+const scene = $("#scene"),
+  world = $("#world"),
+  layer = $("#objects"),
+  edges = $("#edges"),
+  cursors = $("#cursors");
+let pendingAI = false;
+let toastTimer;
+function toast(t) {
+  $("#toast").textContent = t;
+  $("#toast").classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("#toast").classList.add("hidden"), 3000);
+}
+const canEdit = () => role === "owner" || role === "editor";
+async function api(path, method = "GET", data) {
+  const parse = async (r) => {
+    const result = await r.json();
+    if (!r.ok)
+      throw Object.assign(Error(result.error || "Request failed"), {
+        status: r.status,
+      });
+    return result;
+  };
+  if (window.initialBoard?.path === path) {
+    const initial = window.initialBoard;
+    delete window.initialBoard;
+    const response = await initial.response;
+    if (response) return parse(response);
+  }
+  return fetch("/api/" + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+    },
+    ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
+  }).then(parse);
+}
+const bp = (path = "") => "boards/" + board + (path ? "/" + path : "");
+function storeLocal() {
+  if (initialized && board) {
+    try {
+      localStorage.setItem(
+        "mirro-offline-" + user.id + "-" + board,
+        JSON.stringify({ objects: [...confirmed.values()], queue, cursor }),
+      );
+    } catch {
+      toast("Local storage full. Keep this tab open until synced.");
+    }
+  }
+}
+function status(text, good = true) {
+  $("#status").innerHTML =
+    '<span class="syncDot" style="background:' +
+    (good ? "#44b88c" : "#e3a542") +
+    '"></span> ' +
+    esc(text);
+}
+let frame;
+function scheduleRender() {
+  if (!frame)
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      render();
+    });
+}
+function updateCamera() {
+  world.style.transform =
+    "translate(" + camera.x + "px," + camera.y + "px) scale(" + camera.z + ")";
+  $("#grid").style.backgroundSize =
+    22 * camera.z + "px " + 22 * camera.z + "px";
+  $("#grid").style.backgroundPosition = camera.x + "px " + camera.y + "px";
+  $("#zoom").textContent = Math.round(camera.z * 100) + "%";
+  scheduleRender();
+}
+function pos(e) {
+  const r = scene.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left - camera.x) / camera.z,
+    y: (e.clientY - r.top - camera.y) / camera.z,
+  };
+}
+function zoom(z, p = { x: scene.clientWidth / 2, y: scene.clientHeight / 2 }) {
+  z = Math.max(0.15, Math.min(3, z));
+  camera.x = p.x - ((p.x - camera.x) * z) / camera.z;
+  camera.y = p.y - ((p.y - camera.y) * z) / camera.z;
+  camera.z = z;
+  updateCamera();
+}
+function fit() {
+  const a = [...objs.values()].filter((o) => !o.deleted);
+  if (!a.length) {
+    camera = { x: 112, y: 92, z: 1 };
+    return updateCamera();
+  }
+  const minX = Math.min(...a.map((o) => o.x || 0)),
+    minY = Math.min(...a.map((o) => o.y || 0)),
+    maxX = Math.max(...a.map((o) => (o.x || 0) + Math.abs(o.w || 0))),
+    maxY = Math.max(...a.map((o) => (o.y || 0) + Math.abs(o.h || 0)));
+  const w =
+      scene.clientWidth -
+      ($("#assistant").classList.contains("hidden") ? 135 : 445),
+    h = scene.clientHeight - 150;
+  camera.z = Math.max(
+    0.15,
+    Math.min(1.2, w / (maxX - minX + 50), h / (maxY - minY + 50)),
+  );
+  camera.x = 92 + (w - (maxX - minX) * camera.z) / 2 - minX * camera.z;
+  camera.y = 76 + (h - (maxY - minY) * camera.z) / 2 - minY * camera.z;
+  updateCamera();
+}
+const palette = [
+  "#ffe38f",
+  "#c9e7fc",
+  "#d9efb5",
+  "#ffc8d4",
+  "#ded5ff",
+  "#ffffff",
+  "#eef4ff",
+  "#f3f5fa",
+];
+function endpoints(o) {
+  const a = objs.get(o.from),
+    b = objs.get(o.to);
+  const center = (n, x, y) =>
+    n && !n.deleted ? [n.x + n.w / 2, n.y + n.h / 2] : [x, y];
+  const start = center(a, o.x, o.y),
+    end = center(b, o.x + o.w, o.y + o.h);
+  function boundary(node, [x, y], [tx, ty]) {
+    if (!node || node.deleted) return [x, y];
+    const dx = tx - x,
+      dy = ty - y,
+      rx = Math.abs(dx) / Math.max(1, node.w / 2),
+      ry = Math.abs(dy) / Math.max(1, node.h / 2);
+    const scale =
+      node.type === "ellipse" ? Math.hypot(rx, ry) : Math.max(rx, ry);
+    return scale ? [x + dx / scale, y + dy / scale] : [x, y];
+  }
+  return [...boundary(a, start, end), ...boundary(b, end, start)];
+}
+function render() {
+  const arr = [...objs.values()].filter((o) => !o.deleted),
+    W = scene.clientWidth,
+    H = scene.clientHeight;
+  $("#objectCount").textContent = arr.length;
+  $("#selectionBar").classList.toggle("hidden", !selected.size || !canEdit());
+  const nodes = new Map([...layer.children].map((el) => [el.dataset.id, el]));
+  let visible = new Set();
+  let edgeHtml = "";
+  for (const o of arr) {
+    if (o.type === "connector") {
+      const [x1, y1, x2, y2] = endpoints(o);
+      edgeHtml +=
+        '<path data-id="' +
+        esc(o.id) +
+        '" d="M' +
+        x1 +
+        " " +
+        y1 +
+        " L" +
+        x2 +
+        " " +
+        y2 +
+        '" fill="none" stroke="' +
+        (selected.has(o.id) ? "#6657e5" : "#66738d") +
+        '" stroke-width="2" marker-end="url(#arrow)" style="pointer-events:stroke;cursor:pointer"/>';
+      continue;
+    }
+    const x = o.x || 0,
+      y = o.y || 0,
+      w = o.w || 180,
+      h = o.h || 100;
+    if (
+      x * camera.z + camera.x > W + 200 ||
+      y * camera.z + camera.y > H + 200 ||
+      (x + w) * camera.z + camera.x < -200 ||
+      (y + h) * camera.z + camera.y < -200
+    )
+      continue;
+    visible.add(o.id);
+    let el = nodes.get(o.id);
+    if (!el) {
+      el = document.createElement("div");
+      el.dataset.id = o.id;
+      layer.append(el);
+    }
+    if (editing === o.id) continue;
+    const key = [
+      x,
+      y,
+      w,
+      h,
+      o.type,
+      o.color,
+      selected.has(o.id),
+      canEdit(),
+      o.text,
+    ].join("|");
+    if (el.renderKey === key) continue;
+    el.renderKey = key;
+    el.className = "object " + o.type + (selected.has(o.id) ? " selected" : "");
+    Object.assign(el.style, {
+      left: x + "px",
+      top: y + "px",
+      width: Math.max(18, w) + "px",
+      height: Math.max(18, h) + "px",
+      background:
+        o.color ||
+        (o.type === "sticky"
+          ? "#ffe38f"
+          : o.type === "frame"
+            ? "#f3f5fa"
+            : "#eef4ff"),
+      zIndex: o.type === "frame" ? 0 : 2,
+    });
+    el.textContent = o.text || "";
+    if (selected.has(o.id) && canEdit()) {
+      const h = document.createElement("span");
+      h.className = "handle";
+      el.append(h);
+    }
+  }
+  for (const el of [...layer.children])
+    if (!visible.has(el.dataset.id) && editing !== el.dataset.id) el.remove();
+  edges.innerHTML =
+    '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="none" stroke="#66738d" stroke-width="1.5"/></marker></defs>' +
+    edgeHtml;
+  updateButtons();
+}
+function updateButtons() {
+  $("#undo").disabled = pendingAI || !canEdit() || !undoStack.length;
+  $("#redo").disabled = pendingAI || !canEdit() || !redoStack.length;
+  $$("[data-tool]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tool === tool);
+    b.disabled =
+      (!canEdit() && !["select", "pan", "comment"].includes(b.dataset.tool)) ||
+      (role === "viewer" && b.dataset.tool === "comment");
+  });
+  $$("[data-ai],#generate,#voice").forEach(
+    (b) => (b.disabled = pendingAI || !canEdit()),
+  );
+}
+function updateLocal(edits) {
+  for (const e of edits) {
+    const old = objs.get(e.id) || { id: e.id };
+    objs.set(e.id, { ...old, ...e.patch });
+  }
+}
+function transact(edits, record = true) {
+  if (!canEdit()) return toast("This board is read-only");
+  if (!edits.length) return;
+  if (record) {
+    const before = edits.map((e) => ({
+      id: e.id,
+      patch: objs.has(e.id)
+        ? Object.fromEntries(
+            Object.keys(e.patch).map((k) => [
+              k,
+              objs.get(e.id)[k] ?? (k === "deleted" ? false : ""),
+            ]),
+          )
+        : { deleted: true },
+    }));
+    undoStack.push({
+      before,
+      after: edits.map((e) => ({
+        id: e.id,
+        patch: { ...e.patch, ...(!objs.has(e.id) ? { deleted: false } : {}) },
+      })),
+    });
+    redoStack = [];
+  }
+  const stamped = edits.map((e) => ({
+    ...e,
+    op: random(),
+    clock: (clock = Math.max(clock + 1, Date.now() * 1000)),
+  }));
+  updateLocal(stamped);
+  queue.push(...stamped);
+  storeLocal();
+  render();
+  syncNow();
+}
+function undo() {
+  if (pendingAI || !canEdit() || !undoStack.length) return;
+  const e = undoStack.pop();
+  redoStack.push(e);
+  transact(e.before, false);
+  toast("Undid your last edit");
+}
+function redo() {
+  if (pendingAI || !canEdit() || !redoStack.length) return;
+  const e = redoStack.pop();
+  undoStack.push(e);
+  transact(e.after, false);
+  toast("Redid your edit");
+}
+function merge(update) {
+  clock = Math.max(clock, Number(update.stamp.split(":")[0]));
+  let o = confirmed.get(update.id) || { id: update.id, _stamps: {} };
+  o._stamps ??= {};
+  for (const [k, v] of Object.entries(update.patch)) {
+    if (!o._stamps[k] || update.stamp > o._stamps[k]) {
+      o[k] = v;
+      o._stamps[k] = update.stamp;
+    }
+  }
+  confirmed.set(o.id, o);
+}
+async function syncNow() {
+  if (syncBusy || !initialized || !board || drag) return;
+  syncBusy = true;
+  const thisBoard = board;
+  try {
+    if (queue.length && canEdit()) {
+      const batch = queue.slice(0, 60);
+      await api(bp("sync"), "POST", { edits: batch });
+      if (board !== thisBoard) return;
+      queue.splice(0, batch.length);
+    }
+    const data = await api(bp("sync") + "?since=" + cursor);
+    if (board !== thisBoard || drag) return;
+    const changed = data.reset || data.updates?.length;
+    if (data.reset) confirmed = new Map(data.objects.map((o) => [o.id, o]));
+    else for (const update of data.updates || []) merge(update);
+    cursor = data.cursor;
+    if (changed) {
+      objs = new Map(confirmed);
+      updateLocal(queue);
+    }
+    if (changed && !drag) render();
+    if (changed || queue.length) storeLocal();
+    online = true;
+    status(queue.length ? "Syncing…" : "All changes saved");
+  } catch (e) {
+    online = false;
+    status("Offline · saved locally", false);
+  } finally {
+    syncBusy = false;
+  }
+}
+async function presence() {
+  if (!initialized || !navigator.onLine || document.hidden) return;
+  try {
+    const p = await api(bp("presence"), "POST", {
+      client,
+      color,
+      x: lastMouse.x,
+      y: lastMouse.y,
+    });
+    const people = p.users.filter((x) => x.client !== client);
+    $("#avatars").innerHTML = people
+      .slice(0, 5)
+      .map(
+        (x) =>
+          '<div class="avatar" style="background:' +
+          esc(x.color) +
+          "22;color:" +
+          esc(x.color) +
+          '" title="' +
+          esc(x.name) +
+          '">' +
+          esc(x.name[0]?.toUpperCase()) +
+          "</div>",
+      )
+      .join("");
+    cursors.innerHTML = people
+      .map(
+        (x) =>
+          '<div class="remote-cursor" style="left:' +
+          x.x +
+          "px;top:" +
+          x.y +
+          "px;color:" +
+          esc(x.color) +
+          '">' +
+          icon("cursor") +
+          '<span style="background:' +
+          esc(x.color) +
+          '">' +
+          esc(x.name) +
+          "</span></div>",
+      )
+      .join("");
+  } catch {}
+}
+function setTool(t) {
+  tool = t;
+  scene.style.cursor =
+    t === "pan" ? "grab" : t === "select" ? "default" : "crosshair";
+  updateButtons();
+}
+function newObject(type, p, extra = {}) {
+  const id = random(),
+    defaults = {
+      sticky: [175, 145, "New idea", palette[0]],
+      rect: [175, 85, "Shape", "#eef4ff"],
+      ellipse: [135, 100, "", "#e4efff"],
+      text: [230, 85, "Text", "#ffffff"],
+      frame: [320, 250, "New frame", "#f3f5fa"],
+      connector: [100, 50, "", "transparent"],
+    };
+  const [w, h, text, color] = defaults[type];
+  transact([
+    {
+      id,
+      patch: {
+        type,
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+        w,
+        h,
+        text,
+        color,
+        deleted: false,
+        ...extra,
+      },
+    },
+  ]);
+  selected = new Set([id]);
+  setTool("select");
+  render();
+  return id;
+}
+function editText(id) {
+  if (!canEdit()) return;
+  const o = objs.get(id),
+    el = layer.querySelector('[data-id="' + CSS.escape(id) + '"]');
+  if (!o || !el) return;
+  editing = id;
+  el.renderKey = null;
+  el.innerHTML = "";
+  const t = document.createElement("textarea");
+  t.value = o.text || "";
+  el.append(t);
+  t.focus();
+  t.select();
+  const finish = () => {
+    if (editing !== id) return;
+    editing = null;
+    if (t.value !== o.text) transact([{ id, patch: { text: t.value } }]);
+    render();
+  };
+  t.addEventListener("blur", finish);
+  t.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault();
+      t.blur();
+    }
+  });
+}
+let connectorStart = null;
+scene.addEventListener("pointerdown", (e) => {
+  if (e.target.closest("button,.panel,.board-tag,.selection-bar,textarea"))
+    return;
+  const p = pos(e),
+    target = e.target.closest("[data-id]"),
+    id = target?.dataset.id;
+  if (e.button === 1 || tool === "pan" || e.altKey) {
+    drag = {
+      kind: "pan",
+      sx: e.clientX,
+      sy: e.clientY,
+      x: camera.x,
+      y: camera.y,
+    };
+    scene.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (tool === "comment") {
+    if (id) {
+      selected = new Set([id]);
+      showComments(id);
+    }
+    return;
+  }
+  if (tool === "connector" && canEdit()) {
+    if (!connectorStart) {
+      connectorStart = { p, id };
+      toast("Click the destination");
+    } else {
+      const a = connectorStart;
+      newObject("connector", a.p, {
+        w: p.x - a.p.x,
+        h: p.y - a.p.y,
+        from: a.id || "",
+        to: id || "",
+      });
+      connectorStart = null;
+    }
+    return;
+  }
+  if (tool !== "select" && canEdit()) {
+    newObject(tool, p);
+    return;
+  }
+  if (!id) {
+    selected.clear();
+    render();
+    return;
+  }
+  if (e.shiftKey) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+  } else if (!selected.has(id)) selected = new Set([id]);
+  render();
+  if (!canEdit()) return;
+  const originals = [...selected].map((id) => ({ ...objs.get(id) }));
+  drag = {
+    kind: e.target.classList.contains("handle") ? "resize" : "move",
+    sx: p.x,
+    sy: p.y,
+    originals,
+    id,
+  };
+  scene.setPointerCapture(e.pointerId);
 });
-scene.addEventListener('pointermove',e=>{lastMouse=pos(e);if(!drag)return;if(drag.kind==='pan'){camera.x=drag.x+e.clientX-drag.sx;camera.y=drag.y+e.clientY-drag.sy;updateCamera();return}const p=pos(e),dx=p.x-drag.sx,dy=p.y-drag.sy;for(const o of drag.originals){if(drag.kind==='resize'&&o.id===drag.id)objs.set(o.id,{...o,w:Math.max(25,o.w+dx),h:Math.max(25,o.h+dy)});else if(drag.kind==='move')objs.set(o.id,{...o,x:o.x+dx,y:o.y+dy})}render()});
-scene.addEventListener('pointerup',()=>{if(!drag)return;const d=drag;drag=null;if(d.kind==='pan')return;const edits=[];for(const old of d.originals){const o=objs.get(old.id),patch={};for(const k of ['x','y','w','h'])if(o[k]!==old[k])patch[k]=o[k];if(Object.keys(patch).length){edits.push({id:o.id,patch});objs.set(o.id,old)}}if(edits.length)transact(edits);else render()});
-scene.addEventListener('dblclick',e=>{const id=e.target.closest('[data-id]')?.dataset.id;if(id)editText(id)});
-scene.addEventListener('wheel',e=>{if(e.target.closest('.panel'))return;e.preventDefault();const r=scene.getBoundingClientRect();if(e.ctrlKey||e.metaKey)zoom(camera.z*Math.exp(-e.deltaY*.008),{x:e.clientX-r.left,y:e.clientY-r.top});else{camera.x-=e.deltaX;camera.y-=e.deltaY;updateCamera()}},{passive:false});
-$$('[data-tool]').forEach(b=>b.onclick=()=>{connectorStart=null;setTool(b.dataset.tool)});$('#plus').onclick=()=>zoom(camera.z*1.2);$('#minus').onclick=()=>zoom(camera.z/1.2);$('#fit').onclick=$('#zoom').onclick=fit;$('#undo').onclick=undo;$('#redo').onclick=redo;
-function del(){transact([...selected].map(id=>({id,patch:{deleted:true}})));selected.clear();render()}$('#deleteSelected').onclick=del;$('#duplicate').onclick=()=>{const edits=[...selected].map(id=>({id:random(),patch:{...objs.get(id),x:objs.get(id).x+24,y:objs.get(id).y+24,deleted:false}}));transact(edits);selected=new Set(edits.map(e=>e.id));render()};
-function modal(title,html){$('#modalTitle').textContent=title;$('#modalBody').innerHTML=html;$('#modal').classList.remove('hidden')}function closeModal(){$('#modal').classList.add('hidden')}$('#modalClose').onclick=closeModal;$('#modal').onclick=e=>{if(e.target===$('#modal'))closeModal()};
-$('#color').onclick=()=>{modal('Fill color','<div class="swatches">'+palette.map(c=>'<button style="background:'+c+'" data-color="'+c+'" title="'+c+'"></button>').join('')+'</div>');$$('[data-color]').forEach(b=>b.onclick=()=>{transact([...selected].map(id=>({id,patch:{color:b.dataset.color}})));closeModal()})};
-document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select')||!$('#modal').classList.contains('hidden'))return;const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&key==='y'){e.preventDefault();redo()}else if(key==='delete'||key==='backspace'){if(canEdit())del()}else if(key==='escape'){selected.clear();setTool('select');render()}else if({v:'select',h:'pan',n:'sticky',r:'rect',o:'ellipse',t:'text',c:'connector',f:'frame'}[key])setTool({v:'select',h:'pan',n:'sticky',r:'rect',o:'ellipse',t:'text',c:'connector',f:'frame'}[key]);});
-function side(title,sub,html){$('#assistant').classList.add('hidden');$('#openPanel').classList.add('hidden');$('#sidePanel').classList.remove('hidden');$('#sideTitle').textContent=title;$('#sideSub').textContent=sub;$('#sideContent').innerHTML=html}
-$('#closePanel').onclick=()=>{$('#assistant').classList.add('hidden');$('#openPanel').classList.remove('hidden')};$('#openPanel').onclick=()=>{$('#assistant').classList.remove('hidden');$('#openPanel').classList.add('hidden')};$('#sideClose').onclick=()=>{sideMode='';$('#sidePanel').classList.add('hidden');$('#openPanel').classList.remove('hidden')};
-async function showComments(id){if(!id)return toast('Select an object first');sideMode='comments';const result=await api(bp('comments'));const comments=result.comments.filter(c=>c.object===id);side('Comments',objs.get(id)?.text?.slice(0,60)||'Selected object',comments.map(c=>'<div class="item" style="padding-left:'+(c.parent?15:0)+'px"><b>'+esc(c.name)+(c.resolved?' · Resolved':'')+'</b><div class="comment-text">'+esc(c.text)+'</div><small>'+new Date(c.created).toLocaleString()+'</small>'+(role!=='viewer'?'<div class="row"><button data-reply="'+esc(c.id)+'">Reply</button> <button data-resolve="'+esc(c.id)+'">'+(c.resolved?'Reopen':'Resolve')+'</button></div>':'')+'</div>').join('')+(comments.length?'':'<div class="empty">No comments yet.</div>')+(role!=='viewer'?'<div class="comment-form"><label id="replyLabel">Add comment</label><textarea id="commentText" placeholder="Use @name to mention someone"></textarea><button id="sendComment" class="primary full">Post comment</button></div>':''));$$('[data-reply]').forEach(b=>b.onclick=()=>{replyTo=b.dataset.reply;$('#replyLabel').textContent='Reply to thread';$('#commentText').focus()});$$('[data-resolve]').forEach(b=>b.onclick=async()=>{await api(bp('comments/'+b.dataset.resolve),'PATCH',{resolved:!comments.find(c=>c.id===b.dataset.resolve).resolved});showComments(id)});if($('#sendComment'))$('#sendComment').onclick=async()=>{const text=$('#commentText').value.trim();if(!text)return;await api(bp('comments'),'POST',{object:id,text,parent:replyTo});replyTo=null;showComments(id)}}
-$('#commentSelect').onclick=()=>showComments([...selected][0]);$('#notify').onclick=async()=>{const r=await api('notifications');side('Notifications','Mentions and updates',r.notifications.map(n=>'<div class="item '+(!n.read?'unread':'')+'">'+esc(n.text)+'<small>'+new Date(n.created).toLocaleString()+'</small></div>').join('')||'<div class="empty">You are all caught up.</div>');await api('notifications','POST',{})};
-$('#history').onclick=async()=>{const r=await api(bp('versions'));side('Version history','Saved checkpoints',(canEdit()?'<input id="checkpointName" placeholder="Checkpoint name"><button id="saveVersion" class="primary full">Save checkpoint</button>':'')+r.versions.map(v=>'<div class="item"><b>'+esc(v.name)+'</b><small>'+new Date(v.created).toLocaleString()+'</small>'+(canEdit()?'<button data-restore="'+esc(v.id)+'">Restore version</button>':'')+'</div>').join('')+(r.versions.length?'':'<div class="empty">No checkpoints yet.</div>'));if($('#saveVersion'))$('#saveVersion').onclick=async()=>{await api(bp('versions'),'POST',{name:$('#checkpointName').value});toast('Checkpoint saved');$('#history').click()};$$('[data-restore]').forEach(b=>b.onclick=async()=>{if(confirm('Restore this version? A checkpoint of the current board will be saved.')){await api(bp('versions/'+b.dataset.restore),'POST',{});cursor=0;await syncNow();toast('Version restored')}})};
-$('#share').onclick=async()=>{const r=await api(bp('members'));modal('Share board','<p>People with access</p>'+r.members.map(m=>'<div class="row-between"><b>'+esc(m.name)+'</b><span>'+esc(m.role)+'</span></div>').join('')+(role==='owner'?'<hr><label>Invite with a link</label><select id="inviteRole"><option value="editor">Can edit</option><option value="commenter">Can comment</option><option value="viewer">Can view</option></select><button class="primary full" id="createInvite">Create invite link</button><input id="inviteLink" readonly placeholder="Invite link appears here">':''));if($('#createInvite'))$('#createInvite').onclick=async()=>{const r=await api(bp('share'),'POST',{role:$('#inviteRole').value});$('#inviteLink').value=r.url;try{await navigator.clipboard.writeText(r.url);toast('Invite link copied')}catch{$('#inviteLink').select()}}};
-async function runAI(kind){if(!canEdit())return;if(kind==='diagram'&&!$('#prompt').value.trim()){ $('#prompt').focus();return toast('Describe a diagram first')}const p=$('#progress'),result=$('#aiResult');result.classList.remove('hidden');p.value=5;$('#progressText').textContent='Queued…';$('#resultText').textContent='';try{const {id}=await api(bp('ai'),'POST',{kind,prompt:$('#prompt').value,ids:[...selected]});const jobBoard=board;for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,500));if(board!==jobBoard)return;const j=await api(bp('ai/'+id));p.value=j.progress;$('#progressText').textContent=j.status==='done'?'Complete':j.status==='failed'?'Failed':'Facilitating… '+j.progress+'%';if(j.status==='done'){const r=j.result;$('#resultText').textContent=r.summary+'\n\n'+r.provider;undoStack.push({before:r.before,after:r.edits});redoStack=[];await syncNow();fit();return}if(j.status==='failed')throw Error('Facilitator failed')}}catch(e){$('#progressText').textContent=e.message;toast(e.message)}}$$('[data-ai]').forEach(b=>b.onclick=()=>{if(b.dataset.ai==='diagram')$('#prompt').focus();else runAI(b.dataset.ai)});$('#generate').onclick=()=>runAI('diagram');
-$('#voice').onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return toast('Speech recognition unavailable in this browser');const r=new R();r.lang='en-IN';r.onresult=e=>newObject('sticky',lastMouse,{text:e.results[0][0].transcript});r.onerror=()=>toast('Microphone unavailable');r.start();toast('Listening…')};
-function exportSVG(){const list=[...objs.values()].filter(o=>!o.deleted);const width=Math.max(800,...list.map(o=>o.x+o.w))+80,height=Math.max(600,...list.map(o=>o.y+o.h))+80,minX=Math.min(0,...list.map(o=>o.x))-20,minY=Math.min(0,...list.map(o=>o.y))-20;const markup=list.sort((a,b)=>(a.type==='frame'?-1:0)-(b.type==='frame'?-1:0)).map(o=>{if(o.type==='connector')return '<line x1="'+o.x+'" y1="'+o.y+'" x2="'+(o.x+o.w)+'" y2="'+(o.y+o.h)+'" stroke="#66738d" stroke-width="2"/>';const shape=o.type==='ellipse'?'<ellipse cx="'+(o.x+o.w/2)+'" cy="'+(o.y+o.h/2)+'" rx="'+o.w/2+'" ry="'+o.h/2+'" fill="'+esc(o.color||'#fff')+'"/>':'<rect x="'+o.x+'" y="'+o.y+'" width="'+Math.max(1,o.w)+'" height="'+Math.max(1,o.h)+'" fill="'+esc(o.color||'#fff')+'" stroke="#ddd" rx="5"/>';return shape+'<text x="'+(o.x+12)+'" y="'+(o.y+24)+'" font-family="sans-serif" font-size="15" fill="#30354b">'+esc(o.text||'').split('\n').map((t,i)=>'<tspan x="'+(o.x+12)+'" dy="'+(i?20:0)+'">'+t+'</tspan>').join('')+'</text>'}).join('');return {xml:'<svg xmlns="http://www.w3.org/2000/svg" width="'+(width-minX)+'" height="'+(height-minY)+'" viewBox="'+minX+' '+minY+' '+(width-minX)+' '+(height-minY)+'"><rect width="100%" height="100%" fill="#fff"/>'+markup+'</svg>',width:width-minX,height:height-minY}}
-function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-$('#export').onclick=()=>{modal('Export board','<button class="primary full" id="exportSVG">SVG vector</button><button class="primary full" id="exportPNG">PNG image</button><button class="primary full" id="exportPDF">PDF / print</button>');$('#exportSVG').onclick=()=>download(new Blob([exportSVG().xml],{type:'image/svg+xml'}),'mirro-board.svg');$('#exportPNG').onclick=()=>{const s=exportSVG(),img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=Math.min(s.width,8000);c.height=Math.min(s.height,8000);c.getContext('2d').drawImage(img,0,0,c.width,c.height);c.toBlob(b=>download(b,'mirro-board.png'))};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s.xml)};$('#exportPDF').onclick=()=>{const win=window.open('','_blank');if(win){win.document.write(exportSVG().xml);win.document.close();win.print()}}};
-$('#help').onclick=()=>modal('Keyboard shortcuts',['V — Select','H — Pan','N — Sticky note','R — Rectangle','O — Ellipse','T — Text','C — Connector','F — Frame','Ctrl / Cmd + Z — Undo','Ctrl / Cmd + Shift + Z — Redo','Delete — Delete selected','Shift + click — Multi-select','Ctrl + scroll — Zoom','Double-click — Edit text'].map(t=>'<div class="item">'+esc(t)+'</div>').join(''));
-$('#more').onclick=()=>{$('#help').click()};
-async function loadBoard(id){initialized=false;board=id;cursor=0;queue=[];objs.clear();undoStack=[];redoStack=[];selected.clear();meta=await api(bp());user=meta.user;role=meta.role;$('#boardTitle').innerHTML=esc(meta.name)+' <span class="chev">⌄</span>';$('#roleLabel').textContent=role[0].toUpperCase()+role.slice(1);$('#profile').textContent=user.name[0].toUpperCase();localStorage.setItem('mirro-board',board);history.replaceState({},'', '/board/'+board);try{const saved=JSON.parse(localStorage.getItem('mirro-offline-'+board)||'null');if(saved){objs=new Map(saved.objects.map(o=>[o.id,o]));queue=saved.queue||[];cursor=saved.cursor||0;render()}}catch{}initialized=true;await syncNow();fit();presence();updateButtons();closeModal()}
-async function boardsModal(){const r=await api('boards');modal('Your boards','<div class="workspace-label">WORKSPACES & BOARDS</div>'+r.boards.map(b=>'<button class="board-item" data-board="'+esc(b.id)+'">'+icon('frame')+'<span>'+esc(b.name)+'<small> · '+esc(b.workspace_name)+'</small></span><small>'+esc(b.role)+'</small></button>').join('')+'<label>New board</label><input id="newName" placeholder="Board name"><select id="template"><option value="">Blank canvas</option><option value="demo">Product discovery</option><option value="retro">Retrospective</option></select><button id="createBoard" class="primary full">Create board</button>');$$('[data-board]').forEach(b=>b.onclick=()=>loadBoard(b.dataset.board));$('#createBoard').onclick=async()=>{const r=await api('boards','POST',{name:$('#newName').value||'Untitled board',template:$('#template').value});loadBoard(r.id)}}
-$('#home').onclick=boardsModal;$('#boardTitle').onclick=()=>{if(role!=='owner')return boardsModal();modal('Board settings','<input id="rename" value="'+esc(meta.name)+'"><button id="renameSave" class="primary full">Rename board</button><button id="allBoards" class="full">All boards</button>');$('#renameSave').onclick=async()=>{await api(bp(),'PATCH',{name:$('#rename').value});meta.name=$('#rename').value;$('#boardTitle').innerHTML=esc(meta.name)+' <span class="chev">⌄</span>';closeModal()};$('#allBoards').onclick=boardsModal};
-$('#profile').onclick=()=>{modal('Account','<p>Signed in as <b>'+esc(user?.name)+'</b></p><label>Name (for new account)</label><input id="authName" placeholder="Your name"><label>Email</label><input id="email" type="email"><label>Password</label><input id="password" type="password"><div class="row"><button id="login" class="primary">Sign in</button><button id="register" class="primary">Register</button></div><button id="signout" class="full">Sign out</button>');const authenticate=async route=>{try{const r=await api('auth/'+route,'POST',{name:$('#authName').value,email:$('#email').value,password:$('#password').value});localStorage.setItem('mirro-token',r.token);localStorage.removeItem('mirro-board');location.href='/'}catch(e){toast(e.message)}};$('#login').onclick=()=>authenticate('login');$('#register').onclick=()=>authenticate('register');$('#signout').onclick=()=>{localStorage.removeItem('mirro-token');localStorage.removeItem('mirro-board');location.href='/'}};
-async function init(){try{if(qs.get("token")||qs.get("access_token"))localStorage.setItem("mirro-token",token);if(!token){const r=await api('auth/guest','POST',{name:'Designer '+Math.floor(Math.random()*900+100)});token=r.token;localStorage.setItem('mirro-token',token);user=r.user}else{try{user=await api('me')}catch{localStorage.removeItem('mirro-token');token=null;return init()}}if(qs.get('invite')){const r=await api('invite/'+qs.get('invite'),'POST',{});board=r.board_id}if(board){try{await loadBoard(board);return}catch{board=null}}const bs=await api('boards');if(bs.boards.length)await loadBoard(bs.boards[0].id);else{const r=await api('boards','POST',{name:'Product discovery',template:'demo'});await loadBoard(r.id)}}catch(e){status('Connection unavailable',false);toast(e.message)}}
-setInterval(syncNow,650);setInterval(presence,1300);window.addEventListener('resize',render);window.addEventListener('online',syncNow);window.addEventListener('offline',()=>status('Offline · saved locally',false));window.addEventListener('beforeunload',storeLocal);init();
+scene.addEventListener("pointermove", (e) => {
+  lastMouse = pos(e);
+  if (!drag) return;
+  if (drag.kind === "pan") {
+    camera.x = drag.x + e.clientX - drag.sx;
+    camera.y = drag.y + e.clientY - drag.sy;
+    updateCamera();
+    return;
+  }
+  const p = pos(e),
+    dx = p.x - drag.sx,
+    dy = p.y - drag.sy;
+  for (const o of drag.originals) {
+    if (drag.kind === "resize" && o.id === drag.id)
+      objs.set(o.id, {
+        ...o,
+        w: Math.max(25, o.w + dx),
+        h: Math.max(25, o.h + dy),
+      });
+    else if (drag.kind === "move")
+      objs.set(o.id, { ...o, x: o.x + dx, y: o.y + dy });
+  }
+  scheduleRender();
+});
+scene.addEventListener("pointerup", () => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (d.kind === "pan") return;
+  const edits = [];
+  for (const old of d.originals) {
+    const o = objs.get(old.id),
+      patch = {};
+    for (const k of ["x", "y", "w", "h"]) if (o[k] !== old[k]) patch[k] = o[k];
+    if (Object.keys(patch).length) {
+      edits.push({ id: o.id, patch });
+      objs.set(o.id, old);
+    }
+  }
+  if (edits.length) transact(edits);
+  else render();
+});
+scene.addEventListener("dblclick", (e) => {
+  const id = e.target.closest("[data-id]")?.dataset.id;
+  if (id) editText(id);
+});
+scene.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.target.closest(".panel")) return;
+    e.preventDefault();
+    const r = scene.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey)
+      zoom(camera.z * Math.exp(-e.deltaY * 0.008), {
+        x: e.clientX - r.left,
+        y: e.clientY - r.top,
+      });
+    else {
+      camera.x -= e.deltaX;
+      camera.y -= e.deltaY;
+      updateCamera();
+    }
+  },
+  { passive: false },
+);
+$$("[data-tool]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      connectorStart = null;
+      setTool(b.dataset.tool);
+    }),
+);
+$("#plus").onclick = () => zoom(camera.z * 1.2);
+$("#minus").onclick = () => zoom(camera.z / 1.2);
+$("#fit").onclick = $("#zoom").onclick = fit;
+$("#undo").onclick = undo;
+$("#redo").onclick = redo;
+function del() {
+  transact([...selected].map((id) => ({ id, patch: { deleted: true } })));
+  selected.clear();
+  render();
+}
+$("#deleteSelected").onclick = del;
+$("#duplicate").onclick = () => {
+  const edits = [...selected].map((id) => ({
+    id: random(),
+    patch: {
+      ...objs.get(id),
+      x: objs.get(id).x + 24,
+      y: objs.get(id).y + 24,
+      deleted: false,
+    },
+  }));
+  transact(edits);
+  selected = new Set(edits.map((e) => e.id));
+  render();
+};
+function modal(title, html) {
+  $("#modalTitle").textContent = title;
+  $("#modalBody").innerHTML = html;
+  $("#modal").classList.remove("hidden");
+}
+function closeModal() {
+  $("#modal").classList.add("hidden");
+}
+$("#modalClose").onclick = closeModal;
+$("#modal").onclick = (e) => {
+  if (e.target === $("#modal")) closeModal();
+};
+$("#color").onclick = () => {
+  modal(
+    "Fill color",
+    '<div class="swatches">' +
+      palette
+        .map(
+          (c) =>
+            '<button style="background:' +
+            c +
+            '" data-color="' +
+            c +
+            '" title="' +
+            c +
+            '"></button>',
+        )
+        .join("") +
+      "</div>",
+  );
+  $$("[data-color]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        transact(
+          [...selected].map((id) => ({
+            id,
+            patch: { color: b.dataset.color },
+          })),
+        );
+        closeModal();
+      }),
+  );
+};
+document.addEventListener("keydown", (e) => {
+  if (
+    e.target.matches("input,textarea,select") ||
+    !$("#modal").classList.contains("hidden")
+  )
+    return;
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && key === "z") {
+    e.preventDefault();
+    e.shiftKey ? redo() : undo();
+  } else if ((e.ctrlKey || e.metaKey) && key === "y") {
+    e.preventDefault();
+    redo();
+  } else if (key === "delete" || key === "backspace") {
+    if (canEdit()) del();
+  } else if (key === "escape") {
+    selected.clear();
+    setTool("select");
+    render();
+  } else if (
+    {
+      v: "select",
+      h: "pan",
+      n: "sticky",
+      r: "rect",
+      o: "ellipse",
+      t: "text",
+      c: "connector",
+      f: "frame",
+    }[key]
+  )
+    setTool(
+      {
+        v: "select",
+        h: "pan",
+        n: "sticky",
+        r: "rect",
+        o: "ellipse",
+        t: "text",
+        c: "connector",
+        f: "frame",
+      }[key],
+    );
+});
+function side(title, sub, html) {
+  $("#assistant").classList.add("hidden");
+  $("#openPanel").classList.add("hidden");
+  $("#sidePanel").classList.remove("hidden");
+  $("#sideTitle").textContent = title;
+  $("#sideSub").textContent = sub;
+  $("#sideContent").innerHTML = html;
+}
+$("#closePanel").onclick = () => {
+  $("#assistant").classList.add("hidden");
+  $("#openPanel").classList.remove("hidden");
+};
+$("#openPanel").onclick = () => {
+  $("#assistant").classList.remove("hidden");
+  $("#openPanel").classList.add("hidden");
+};
+$("#sideClose").onclick = () => {
+  sideMode = "";
+  $("#sidePanel").classList.add("hidden");
+  $("#openPanel").classList.remove("hidden");
+};
+async function showComments(id) {
+  if (!id) return toast("Select an object first");
+  replyTo = null;
+  sideMode = "comments";
+  const result = await api(bp("comments"));
+  const comments = result.comments.filter((c) => c.object === id);
+  side(
+    "Comments",
+    objs.get(id)?.text?.slice(0, 60) || "Selected object",
+    comments
+      .map(
+        (c) =>
+          '<div class="item" style="padding-left:' +
+          (c.parent ? 15 : 0) +
+          'px"><b>' +
+          esc(c.name) +
+          (c.resolved ? " · Resolved" : "") +
+          '</b><div class="comment-text">' +
+          esc(c.text) +
+          "</div><small>" +
+          new Date(c.created).toLocaleString() +
+          "</small>" +
+          (role !== "viewer"
+            ? '<div class="row"><button data-reply="' +
+              esc(c.id) +
+              '">Reply</button> <button data-resolve="' +
+              esc(c.id) +
+              '">' +
+              (c.resolved ? "Reopen" : "Resolve") +
+              "</button></div>"
+            : "") +
+          "</div>",
+      )
+      .join("") +
+      (comments.length ? "" : '<div class="empty">No comments yet.</div>') +
+      (role !== "viewer"
+        ? '<div class="comment-form"><label id="replyLabel">Add comment</label><textarea id="commentText" placeholder="Use @name to mention someone"></textarea><button id="sendComment" class="primary full">Post comment</button></div>'
+        : ""),
+  );
+  $$("[data-reply]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        replyTo = b.dataset.reply;
+        $("#replyLabel").textContent = "Reply to thread";
+        $("#commentText").focus();
+      }),
+  );
+  $$("[data-resolve]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        await api(bp("comments/" + b.dataset.resolve), "PATCH", {
+          resolved: !comments.find((c) => c.id === b.dataset.resolve).resolved,
+        });
+        showComments(id);
+      }),
+  );
+  if ($("#sendComment"))
+    $("#sendComment").onclick = async () => {
+      const text = $("#commentText").value.trim();
+      if (!text) return;
+      await api(bp("comments"), "POST", { object: id, text, parent: replyTo });
+      replyTo = null;
+      showComments(id);
+    };
+}
+$("#commentSelect").onclick = () => showComments([...selected][0]);
+$("#notify").onclick = async () => {
+  const r = await api("notifications");
+  side(
+    "Notifications",
+    "Mentions and updates",
+    r.notifications
+      .map(
+        (n) =>
+          '<div class="item ' +
+          (!n.read ? "unread" : "") +
+          '">' +
+          esc(n.text) +
+          "<small>" +
+          new Date(n.created).toLocaleString() +
+          "</small></div>",
+      )
+      .join("") || '<div class="empty">You are all caught up.</div>',
+  );
+  await api("notifications", "POST", {});
+};
+$("#history").onclick = async () => {
+  const r = await api(bp("versions"));
+  side(
+    "Version history",
+    "Saved checkpoints",
+    (canEdit()
+      ? '<input id="checkpointName" placeholder="Checkpoint name"><button id="saveVersion" class="primary full">Save checkpoint</button>'
+      : "") +
+      r.versions
+        .map(
+          (v) =>
+            '<div class="item"><b>' +
+            esc(v.name) +
+            "</b><small>" +
+            new Date(v.created).toLocaleString() +
+            "</small>" +
+            (canEdit()
+              ? '<button data-restore="' +
+                esc(v.id) +
+                '">Restore version</button>'
+              : "") +
+            "</div>",
+        )
+        .join("") +
+      (r.versions.length ? "" : '<div class="empty">No checkpoints yet.</div>'),
+  );
+  if ($("#saveVersion"))
+    $("#saveVersion").onclick = async () => {
+      await api(bp("versions"), "POST", { name: $("#checkpointName").value });
+      toast("Checkpoint saved");
+      $("#history").click();
+    };
+  $$("[data-restore]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        if (
+          confirm(
+            "Restore this version? A checkpoint of the current board will be saved.",
+          )
+        ) {
+          await api(bp("versions/" + b.dataset.restore), "POST", {});
+          cursor = 0;
+          await syncNow();
+          toast("Version restored");
+        }
+      }),
+  );
+};
+$("#share").onclick = async () => {
+  if (role !== "owner") return toast("Only the owner can create invite links");
+  const r = await api(bp("members"));
+  modal(
+    "Share board",
+    "<p>People with access</p>" +
+      r.members
+        .map(
+          (m) =>
+            '<div class="row-between"><b>' +
+            esc(m.name) +
+            "</b><span>" +
+            esc(m.role) +
+            "</span></div>",
+        )
+        .join("") +
+      (role === "owner"
+        ? '<hr><label>Invite with a link</label><select id="inviteRole"><option value="editor">Can edit</option><option value="commenter">Can comment</option><option value="viewer">Can view</option></select><button class="primary full" id="createInvite">Create invite link</button><input id="inviteLink" readonly placeholder="Invite link appears here">'
+        : ""),
+  );
+  if ($("#createInvite"))
+    $("#createInvite").onclick = async () => {
+      const r = await api(bp("share"), "POST", {
+        role: $("#inviteRole").value,
+      });
+      $("#inviteLink").value = r.url;
+      try {
+        await navigator.clipboard.writeText(r.url);
+        toast("Invite link copied");
+      } catch {
+        $("#inviteLink").select();
+      }
+    };
+};
+async function runAI(kind) {
+  if (!canEdit()) return;
+  if (
+    kind === "cluster" &&
+    ![...objs.values()].some(
+      (o) =>
+        !o.deleted &&
+        o.type === "sticky" &&
+        (!selected.size || selected.has(o.id)),
+    )
+  )
+    return toast("Select sticky notes to organize");
+  if (kind === "diagram" && !$("#prompt").value.trim()) {
+    $("#prompt").focus();
+    return toast("Describe a diagram first");
+  }
+  if (pendingAI) return;
+  pendingAI = true;
+  updateButtons();
+  const jobBoard = board;
+  const p = $("#progress"),
+    result = $("#aiResult");
+  result.classList.remove("hidden");
+  p.value = 5;
+  $("#progressText").textContent = "Queued…";
+  $("#resultText").textContent = "";
+  try {
+    const { id } = await api(bp("ai"), "POST", {
+      kind,
+      prompt: $("#prompt").value,
+      ids: [...selected],
+    });
+    for (let i = 0; i < 120; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (board !== jobBoard) return;
+      const j = await api(bp("ai/" + id));
+      if (board !== jobBoard) return;
+      p.value = j.progress;
+      $("#progressText").textContent =
+        j.status === "done"
+          ? "Complete"
+          : j.status === "failed"
+            ? "Failed"
+            : "Facilitating… " + j.progress + "%";
+      if (j.status === "done") {
+        const r = j.result;
+        $("#resultText").textContent = r.summary + "\n\n" + r.provider;
+        if (r.edits.length) {
+          undoStack.push({ before: r.before, after: r.edits });
+          redoStack = [];
+          updateButtons();
+        }
+        await syncNow();
+        fit();
+        return;
+      }
+      if (j.status === "failed") throw Error("Facilitator failed");
+    }
+    throw Error("Job still running. Check the board shortly.");
+  } catch (e) {
+    $("#progressText").textContent = e.message;
+    toast(e.message);
+  } finally {
+    pendingAI = false;
+    updateButtons();
+  }
+}
+$$("[data-ai]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      if (b.dataset.ai === "diagram") $("#prompt").focus();
+      else runAI(b.dataset.ai);
+    }),
+);
+$("#generate").onclick = () => runAI("diagram");
+$("#voice").onclick = () => {
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!R) return toast("Speech recognition unavailable in this browser");
+  const r = new R();
+  r.lang = "en-IN";
+  r.onresult = (e) =>
+    newObject("sticky", lastMouse, { text: e.results[0][0].transcript });
+  r.onerror = () => toast("Microphone unavailable");
+  r.start();
+  toast("Listening…");
+};
+function exportSVG() {
+  const list = [...objs.values()].filter((o) => !o.deleted);
+  const width = Math.max(800, ...list.map((o) => o.x + o.w)) + 80,
+    height = Math.max(600, ...list.map((o) => o.y + o.h)) + 80,
+    minX = Math.min(0, ...list.map((o) => o.x)) - 20,
+    minY = Math.min(0, ...list.map((o) => o.y)) - 20;
+  const markup = list
+    .sort(
+      (a, b) => (a.type === "frame" ? -1 : 0) - (b.type === "frame" ? -1 : 0),
+    )
+    .map((o) => {
+      if (o.type === "connector") {
+        const [x, y, x2, y2] = endpoints(o);
+        return (
+          '<line x1="' +
+          x +
+          '" y1="' +
+          y +
+          '" x2="' +
+          x2 +
+          '" y2="' +
+          y2 +
+          '" stroke="#66738d" stroke-width="2"/>'
+        );
+      }
+      const shape =
+        o.type === "ellipse"
+          ? '<ellipse cx="' +
+            (o.x + o.w / 2) +
+            '" cy="' +
+            (o.y + o.h / 2) +
+            '" rx="' +
+            o.w / 2 +
+            '" ry="' +
+            o.h / 2 +
+            '" fill="' +
+            esc(o.color || "#fff") +
+            '"/>'
+          : '<rect x="' +
+            o.x +
+            '" y="' +
+            o.y +
+            '" width="' +
+            Math.max(1, o.w) +
+            '" height="' +
+            Math.max(1, o.h) +
+            '" fill="' +
+            esc(o.color || "#fff") +
+            '" stroke="#ddd" rx="5"/>';
+      return (
+        shape +
+        '<text x="' +
+        (o.x + 12) +
+        '" y="' +
+        (o.y + 24) +
+        '" font-family="sans-serif" font-size="15" fill="#30354b">' +
+        esc(o.text || "")
+          .split("\n")
+          .map(
+            (t, i) =>
+              '<tspan x="' +
+              (o.x + 12) +
+              '" dy="' +
+              (i ? 20 : 0) +
+              '">' +
+              t +
+              "</tspan>",
+          )
+          .join("") +
+        "</text>"
+      );
+    })
+    .join("");
+  return {
+    xml:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+      (width - minX) +
+      '" height="' +
+      (height - minY) +
+      '" viewBox="' +
+      minX +
+      " " +
+      minY +
+      " " +
+      (width - minX) +
+      " " +
+      (height - minY) +
+      '"><rect width="100%" height="100%" fill="#fff"/>' +
+      markup +
+      "</svg>",
+    width: width - minX,
+    height: height - minY,
+  };
+}
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("#export").onclick = () => {
+  modal(
+    "Export board",
+    '<button class="primary full" id="exportSVG">SVG vector</button><button class="primary full" id="exportPNG">PNG image</button><button class="primary full" id="exportPDF">PDF / print</button>',
+  );
+  $("#exportSVG").onclick = () =>
+    download(
+      new Blob([exportSVG().xml], { type: "image/svg+xml" }),
+      "mirro-board.svg",
+    );
+  $("#exportPNG").onclick = () => {
+    const s = exportSVG(),
+      img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = Math.min(s.width, 8000);
+      c.height = Math.min(s.height, 8000);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => download(b, "mirro-board.png"));
+    };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s.xml);
+  };
+  $("#exportPDF").onclick = () => {
+    const win = window.open("", "_blank");
+    if (win) {
+      win.document.write(exportSVG().xml);
+      win.document.close();
+      win.print();
+    }
+  };
+};
+$("#help").onclick = () =>
+  modal(
+    "Keyboard shortcuts",
+    [
+      "V — Select",
+      "H — Pan",
+      "N — Sticky note",
+      "R — Rectangle",
+      "O — Ellipse",
+      "T — Text",
+      "C — Connector",
+      "F — Frame",
+      "Ctrl / Cmd + Z — Undo",
+      "Ctrl / Cmd + Shift + Z — Redo",
+      "Delete — Delete selected",
+      "Shift + click — Multi-select",
+      "Ctrl + scroll — Zoom",
+      "Double-click — Edit text",
+    ]
+      .map((t) => '<div class="item">' + esc(t) + "</div>")
+      .join(""),
+  );
+$("#more").onclick = () => {
+  $("#help").click();
+};
+async function loadBoard(id) {
+  if (innerWidth < 760) $("#closePanel").click();
+  initialized = false;
+  board = id;
+  cursor = 0;
+  queue = [];
+  confirmed.clear();
+  objs.clear();
+  undoStack = [];
+  redoStack = [];
+  selected.clear();
+  meta = await api(bp() + "?initial=1");
+  user = meta.user;
+  role = meta.role;
+  $("#boardTitle").innerHTML = esc(meta.name) + ' <span class="chev">⌄</span>';
+  $("#roleLabel").textContent = role[0].toUpperCase() + role.slice(1);
+  $("#profile").textContent = user.name[0].toUpperCase();
+  localStorage.setItem("mirro-board", board);
+  history.replaceState({}, "", "/board/" + board);
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem("mirro-offline-" + user.id + "-" + board) || "null",
+    );
+    if (saved) {
+      confirmed = new Map(saved.objects.map((o) => [o.id, o]));
+      objs = new Map(confirmed);
+      queue = saved.queue || [];
+      updateLocal(queue);
+      cursor = saved.cursor || 0;
+      render();
+    }
+  } catch {}
+  if (meta.initial) {
+    for (const o of meta.initial.objects) {
+      const stamp = meta.initial.stamps[o._base];
+      delete o._base;
+      o._stamps ??= {};
+      for (const key of Object.keys(o))
+        if (key !== "id" && key !== "_stamps") o._stamps[key] ??= stamp;
+    }
+    confirmed = new Map(meta.initial.objects.map((o) => [o.id, o]));
+    cursor = meta.initial.cursor;
+    objs = new Map(confirmed);
+    updateLocal(queue);
+    delete meta.initial;
+  }
+  initialized = true;
+  status(queue.length ? "Syncing…" : "All changes saved");
+  if (queue.length) syncNow();
+  fit();
+  presence();
+  updateButtons();
+  closeModal();
+}
+async function boardsModal() {
+  const [r, ws] = await Promise.all([api("boards"), api("workspaces")]);
+  modal(
+    "Your boards",
+    '<div class="workspace-label">WORKSPACES & BOARDS</div>' +
+      r.boards
+        .map(
+          (b) =>
+            '<button class="board-item" data-board="' +
+            esc(b.id) +
+            '">' +
+            icon("frame") +
+            "<span>" +
+            esc(b.name) +
+            "<small> · " +
+            esc(b.workspace_name) +
+            "</small></span><small>" +
+            esc(b.role) +
+            "</small></button>",
+        )
+        .join("") +
+      '<label>Workspace</label><select id="workspace">' +
+      ws.workspaces
+        .map(
+          (w) =>
+            '<option value="' + esc(w.id) + '">' + esc(w.name) + "</option>",
+        )
+        .join("") +
+      '<option value="">Create workspace…</option></select><input id="workspaceName" placeholder="Workspace name" ' +
+      (ws.workspaces.length ? "hidden" : "") +
+      '><label>New board</label><input id="newName" placeholder="Board name"><select id="template"><option value="">Blank canvas</option><option value="demo">Product discovery</option><option value="journey">User journey</option><option value="retro">Retrospective</option></select><button id="createBoard" class="primary full">Create board</button>',
+  );
+  $$("[data-board]").forEach(
+    (b) => (b.onclick = () => loadBoard(b.dataset.board)),
+  );
+  $("#workspace").onchange = () =>
+    ($("#workspaceName").hidden = !!$("#workspace").value);
+  $("#createBoard").onclick = async () => {
+    const workspace =
+      $("#workspace").value ||
+      (await api("workspaces", "POST", { name: $("#workspaceName").value })).id;
+    const r = await api("boards", "POST", {
+      workspace,
+      name: $("#newName").value || "Untitled board",
+      template: $("#template").value,
+    });
+    loadBoard(r.id);
+  };
+}
+$("#home").onclick = boardsModal;
+$("#boardTitle").onclick = () => {
+  if (role !== "owner") return boardsModal();
+  modal(
+    "Board settings",
+    '<input id="rename" value="' +
+      esc(meta.name) +
+      '"><button id="renameSave" class="primary full">Rename board</button><button id="allBoards" class="full">All boards</button>',
+  );
+  $("#renameSave").onclick = async () => {
+    await api(bp(), "PATCH", { name: $("#rename").value });
+    meta.name = $("#rename").value;
+    $("#boardTitle").innerHTML =
+      esc(meta.name) + ' <span class="chev">⌄</span>';
+    closeModal();
+  };
+  $("#allBoards").onclick = boardsModal;
+};
+$("#profile").onclick = () => {
+  modal(
+    "Account",
+    "<p>Signed in as <b>" +
+      esc(user?.name) +
+      '</b></p><label>Name (for new account)</label><input id="authName" placeholder="Your name"><label>Email</label><input id="email" type="email"><label>Password</label><input id="password" type="password"><div class="row"><button id="login" class="primary">Sign in</button><button id="register" class="primary">Register</button></div><button id="signout" class="full">Sign out</button>',
+  );
+  const authenticate = async (route) => {
+    try {
+      const r = await api("auth/" + route, "POST", {
+        name: $("#authName").value,
+        email: $("#email").value,
+        password: $("#password").value,
+      });
+      localStorage.setItem("mirro-token", r.token);
+      localStorage.removeItem("mirro-board");
+      location.href = "/";
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  $("#login").onclick = () => authenticate("login");
+  $("#register").onclick = () => authenticate("register");
+  $("#signout").onclick = () => {
+    localStorage.removeItem("mirro-token");
+    localStorage.removeItem("mirro-board");
+    location.href = "/";
+  };
+};
+async function init() {
+  try {
+    if (qs.get("token") || qs.get("access_token"))
+      localStorage.setItem("mirro-token", token);
+    if (!token) {
+      const r = await api("auth/guest", "POST", {
+        name: "Designer " + Math.floor(Math.random() * 900 + 100),
+      });
+      token = r.token;
+      localStorage.setItem("mirro-token", token);
+      user = r.user;
+    } else if (!board || qs.get("invite")) {
+      try {
+        user = await api("me");
+      } catch (e) {
+        if (e.status !== 401) throw e;
+        localStorage.removeItem("mirro-token");
+        token = null;
+        return init();
+      }
+    }
+    if (qs.get("invite")) {
+      const r = await api("invite/" + qs.get("invite"), "POST", {});
+      board = r.board_id;
+    }
+    if (board) {
+      try {
+        await loadBoard(board);
+        return;
+      } catch (e) {
+        if (e.status === 401) {
+          localStorage.removeItem("mirro-token");
+          token = null;
+          board = null;
+          return init();
+        }
+        if (e.status !== 403) throw e;
+        board = null;
+      }
+    }
+    const bs = await api("boards");
+    if (bs.boards.length) await loadBoard(bs.boards[0].id);
+    else {
+      const r = await api("boards", "POST", {
+        name: "Product discovery",
+        template: "demo",
+      });
+      await loadBoard(r.id);
+    }
+  } catch (e) {
+    status("Connection unavailable", false);
+    toast(e.message);
+  }
+}
+setInterval(syncNow, 650);
+setInterval(presence, 500);
+window.addEventListener("resize", render);
+window.addEventListener("online", () => (initialized ? syncNow() : init()));
+window.addEventListener("offline", () =>
+  status("Offline · saved locally", false),
+);
+window.addEventListener("beforeunload", storeLocal);
+init();

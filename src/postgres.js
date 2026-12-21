@@ -1,0 +1,102 @@
+import pg from "pg";
+import { readFileSync } from "node:fs";
+pg.types.setTypeParser(20, Number);
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 6,
+  connectionTimeoutMillis: 10000,
+});
+let ready;
+async function transaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+export async function connect() {
+  ready ??= transaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(8675309)");
+    const schema = readFileSync(
+      process.cwd() + "/drizzle/0000_initial.sql",
+      "utf8",
+    )
+      .replaceAll("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+      .replaceAll("INTEGER", "BIGINT")
+      .replaceAll("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
+      .replaceAll("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ");
+    await client.query(schema);
+  }).catch((e) => {
+    ready = null;
+    throw e;
+  });
+  await ready;
+  return DB;
+}
+const DB = {
+  prepare(sql) {
+    let i = 0;
+    const text =
+      sql
+        .replaceAll("?", () => "$" + ++i)
+        .replace(
+          "json_group_object(field,json(value))",
+          "json_object_agg(field,value::json)::text",
+        )
+        .replace(
+          "json_group_object(field,stamp)",
+          "json_object_agg(field,stamp)::text",
+        )
+        .replace("INSERT OR IGNORE INTO", "INSERT INTO") +
+      (sql.startsWith("INSERT OR IGNORE") ? " ON CONFLICT DO NOTHING" : "");
+    return {
+      bind(...values) {
+        const execute = async (client = pool) => ({
+          results: (await client.query(text, values)).rows,
+        });
+        return {
+          execute,
+          first: async () => (await execute()).results[0],
+          all: execute,
+          run: execute,
+        };
+      },
+    };
+  },
+  batch: (stmts) =>
+    transaction(async (client) => {
+      await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      const results = [];
+      for (const s of stmts) results.push(await s.execute(client));
+      return results;
+    }),
+  // Serialize event sequence allocation per board so a poll never skips an uncommitted edit.
+  append: (board, actor, ops) =>
+    transaction(async (client) => {
+      await client.query("SELECT id FROM boards WHERE id=$1 FOR UPDATE", [
+        board,
+      ]);
+      await client.query(
+        `WITH accepted AS (
+ INSERT INTO events(board,op,payload,created)
+ SELECT $1,$2::text || (e->>'op'),e::text,$3 FROM jsonb_array_elements($4::jsonb) e
+ ON CONFLICT DO NOTHING RETURNING payload::jsonb AS edit
+ ), changes AS (
+ SELECT DISTINCT ON (edit->>'id',key) edit->>'id' AS object,key,value::text AS data,edit->>'stamp' AS stamp
+ FROM accepted, LATERAL jsonb_each(edit->'patch')
+ ORDER BY edit->>'id',key,edit->>'stamp' DESC
+ )
+ INSERT INTO cells(board,object,field,value,stamp)
+ SELECT $1,object,key,data,stamp FROM changes
+ ON CONFLICT(board,object,field) DO UPDATE SET value=excluded.value, stamp=excluded.stamp WHERE excluded.stamp>cells.stamp`,
+        [board, board + ":" + actor + ":", Date.now(), JSON.stringify(ops)],
+      );
+    }),
+};

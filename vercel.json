@@ -1,0 +1,12 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.js": { "includeFiles": "drizzle/**", "maxDuration": 60 }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/board/:id", "destination": "/index.html" },
+    { "source": "/boards/:id", "destination": "/index.html" }
+  ]
+}

@@ -1,32 +1,63 @@
-# Mirro — Collaborative Whiteboard
+# Mirro
 
-A dependency-free TypeScript-compatible JavaScript implementation with an original canvas UI, role-based boards, a field-register CRDT, offline queue, persistent SQLite/D1 storage, comments and async facilitator. Node.js 24+.
+[Open the live board](https://mirro-whiteboard.vercel.app) · [Source](https://github.com/Hemanntnagar/mirro)
 
-## Local run
+Open the app to get a guest workspace. Use the avatar to register or sign in. Click the Mirro logo to switch boards or create a workspace. Share creates a role-specific link. Open it in another browser profile to simulate another person.
+
+## Walkthrough
+
+1. Create a retrospective board. Press N and click to place a sticky note. Double-click to edit. Shift-click several notes and select **Cluster stickies**. Use Alt-drag to pan, the wheel to zoom and the zoom percentage to fit.
+2. Invite an editor, commenter and viewer. Edit different fields of the same note. Turn one client's network off with the tab open, move a note, then reconnect. The other client should receive the move.
+3. Click the comment tool and choose a note. Mention another board member using @ followed by their display name. The recipient can open the bell to read notifications.
+4. Save a checkpoint in version history. Ask the facilitator to draw the architecture of a URL shortener, or try **Client → Queue → Worker → Database**. Move a component to see the connector follow. Undo and redo from the requesting account. Summarize the board to create an editable action list.
+5. Restore the checkpoint. The server saves a second checkpoint before restoring. Export via SVG, PNG or the browser print dialog for PDF. Microphone input requires a browser with speech recognition and microphone permission.
+
+## Development
+
+Use Node 24 and Chrome. SQLite is built into Node. No cloud database is needed locally.
 
 ```sh
+npm ci
 npm run build
-EVAL_ENABLED=true npm start
-# http://localhost:3000
 npm test
+EVAL_ENABLED=true npm start
 ```
 
-Optional server environment: PORT, DB_FILE, OPENAI_API_KEY, OPENAI_MODEL, EVAL_ENABLED.
-The hosted Worker uses Cloudflare D1. The schema is in drizzle/0000_initial.sql. Set EVAL_ENABLED=true only for evaluation environments. Set an OpenAI key via your host's secret manager to enable model-backed facilitator; without one, the deterministic local facilitator is explicitly labelled.
+Visit http://localhost:3000. PORT and DB_FILE override the port and SQLite file. To run the browser suite in another terminal, install playwright-core (tested with 1.57.0) and point BASE_URL at the running app.
+
+```sh
+npm install --no-save playwright-core@1.57.0
+BASE_URL=http://localhost:3000 node tests/browser.mjs
+```
+
+The API suite starts an in-memory instance unless BASE_URL is set. Both suites create test accounts and boards. Use an evaluation environment. The browser suite opens six isolated Chrome contexts, checks presence, reconnect, summary undo/redo, then times navigation to a seeded 2,000-object board through two animation frames. It checks visible nodes and the total count. This is a single load measurement, not a percentile or frame-rate benchmark.
 
 ## Evaluation API
 
-POST /api/eval/session returns board_id and owner_token, editor_token, commenter_token, viewer_token. Each board is isolated. Send Authorization: Bearer <token> for every board API. POST /api/boards/{board_id}/objects creates an object; GET lists current objects; PATCH /api/boards/{board_id}/objects/{id} changes fields. Open /board/{board_id}?token={token} to select an evaluation identity in a browser. Invite links are generated within Share.
+Enable EVAL_ENABLED=true on the deployment. POST /api/eval/session returns board_id, owner_token, editor_token, commenter_token and viewer_token. Send Authorization: Bearer &lt;token&gt; on subsequent requests. Open /board/{board_id}?token={token} in an isolated profile for the corresponding browser identity. The app removes the token from the address bar after loading. Use share links for ordinary collaboration.
 
-## CRDT / conflicts
+| Method | Route | Body or response |
+| --- | --- | --- |
+| GET | /api/boards/{board_id}/objects | Returns an objects array |
+| POST | /api/boards/{board_id}/objects | Send type, x, y, w, h, text. Returns id |
+| PATCH | /api/boards/{board_id}/objects/{id} | Send changed fields |
+| GET | /api/boards/{board_id}/sync?since={cursor} | Returns updates or a reset snapshot |
+| POST | /api/boards/{board_id}/ai | Send kind (cluster, diagram, summary, critique), optional ids and prompt. Returns job id |
+| GET | /api/boards/{board_id}/ai/{id} | Status, progress and result |
 
-Each object property is a separate last-writer-wins register. Updates carry an operation ID and a tuple of logical timestamp, actor and operation ID; the register keeps the maximum tuple. Disjoint field updates converge; overlapping writes converge deterministically. Deletion is a tombstone. The server writes each operation and its register updates in an atomic database batch. The canvas sync API, REST hooks, restore and facilitator all invoke the same function. Clients use incremental polling with a cursor, local persistent queue and full materialized-state fallback if the retained log has compacted. The hosted transport is not WebSocket/Yjs. The local browser queue currently uses localStorage, not Yjs or IndexedDB.
+Object types are sticky, rect, ellipse, text, connector and frame. The server checks board membership before every board operation. Owners manage sharing and board names. Editors and owners can mutate objects, restore versions and use the facilitator. Commenters can also participate in threads. Viewers can read and publish presence.
 
-## History and AI
+## Architecture and tradeoffs
 
-Explicit checkpoints contain serialized object state. The materialized registers are continuously compacted state; the server keeps a bounded event suffix and saves an automatic checkpoint before trimming. Restore is represented as new CRDT operations, never destructive replacement of shared data. AI jobs execute asynchronously; progress and completion are persisted; generated edits are submitted through the CRDT and the initiating user can undo them. The model-free fallback is rule-based rather than a large language model. Comment mentions create notifications. Voice uses browser speech recognition where supported.
+- The browser renders HTML objects and SVG edges over a transformed world. Culling skips distant objects. A frame callback coalesces pan renders. A separate optimistic overlay replays pending edits over confirmed registers. An account-and-board-specific localStorage entry holds the latest cached state and pending operations. Offline editing assumes an already open tab. Browser storage quotas apply.
+- The REST API and sync handlers share the same field-register CRDT. Each property keeps the largest logical timestamp, actor ID and operation ID tuple. Concurrent position and text changes both survive. Concurrent changes to the same text field choose one complete value. There is no character-level text merge. A deleted register hides tombstoned objects. Client times are bounded against server time.
+- PostgreSQL locks the board during event allocation. An insert with a duplicate operation key is ignored, and only accepted events update the materialized cells in that transaction. Sync reads use a consistent snapshot. The first load groups repeated field stamps. Subsequent polls request events after the last cursor. Presence expires from view after ten seconds. The transport uses HTTP polling, without Redis or WebSockets.
+- When the log exceeds 2,500 events the server checkpoints visible objects and trims to approximately 2,000 recent events. Older cursors receive full state. Restore creates compensating edits and tombstones. Checkpoints are retained separately.
+- The async worker runs in a Node worker thread locally and a Vercel waitUntil task in production. Jobs persist status and progress. The server submits generated objects through the same edit path. The requester gets inverse patches for changed fields and tombstones for new items. Undo sends fresh operations visible to everyone. Undo stacks are per tab and disappear on reload. Critique creates comments outside object undo. Jobs have no durable retry queue.
+- Without OPENAI_API_KEY the labelled local facilitator uses keyword grouping, diagram templates, arrow-separated flows and extractive summaries. To enable model generation set OPENAI_API_KEY and optionally OPENAI_MODEL in server environment variables and redeploy. Model requests send board context to OpenAI. Provider failures fall back to local processing.
 
-## Tradeoffs
+## Deployment
 
-The hosted version runs as a combined Worker API/sync/facilitator service, with D1, not independently scaled WebSocket servers or Redis pub/sub. Browser presence and update delivery use polling. Local test validates authorization, conflict merging, history, mention, editable AI output, and a 2,000-object API read. It does not establish production multi-browser latency or measured browser paint performance. Public GitHub publication requires an authenticated GitHub account; no credentials are committed. Tokens in query strings are intended for evaluator convenience only.
+Import the repository into Vercel using Node 24. Attach a dedicated Neon database with DATABASE_URL. The function initializes tables from drizzle/0000_initial.sql. vercel.json routes board URLs to the static client and API paths to api/index.js. Set EVAL_ENABLED=true only for grading. Disable it afterwards. The build script also emits a standalone Worker bundle for a separately provisioned D1 binding. The live site uses PostgreSQL.
 
+Before opening unrestricted public signup at scale, add abuse controls for guest creation, evaluation sessions and AI usage, session expiry, retention policies and a background job queue with retries.
