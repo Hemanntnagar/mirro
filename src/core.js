@@ -78,15 +78,17 @@ async function authenticate(db, req) {
   return user;
 }
 async function permit(db, req, board, allowed = roles) {
-  const user = await authenticate(db, req);
-  const row = await first(
+  const token = req.headers.get("Authorization")?.replace(/^Bearer /i, "");
+  if (!token) error("Sign in required", 401);
+  const user = await first(
     db,
-    "SELECT role FROM grants WHERE board=? AND account=?",
+    "SELECT a.id,a.name,a.email,g.role FROM sessions s JOIN accounts a ON a.id=s.account_id LEFT JOIN grants g ON g.account=a.id AND g.board=? WHERE s.token=?",
     board,
-    user.id,
+    token,
   );
-  if (!row || !allowed.includes(row.role)) error("Forbidden", 403);
-  return { ...user, role: row.role };
+  if (!user) error("Invalid session", 401);
+  if (!allowed.includes(user.role)) error("Forbidden", 403);
+  return user;
 }
 async function session(db, user) {
   const t = token();
@@ -599,6 +601,14 @@ async function api(req, env, ctx) {
   const edit = () => {
     if (!["owner", "editor"].includes(u.role)) error("Editing forbidden", 403);
   };
+  if (
+    !route &&
+    method === "GET" &&
+    url.searchParams.has("initial") &&
+    db.initial
+  ) {
+    return json({ ...(await db.initial(board)), role: u.role, user: u });
+  }
   if (!route) {
     if (method === "PATCH") {
       if (u.role !== "owner") error("Forbidden", 403);

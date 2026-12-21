@@ -426,8 +426,17 @@ async function syncNow() {
     syncBusy = false;
   }
 }
+let postingPresence = false,
+  sentPosition = null,
+  lastPresence = 0;
 async function presence() {
-  if (!initialized || !navigator.onLine || document.hidden) return;
+  if (!initialized || !navigator.onLine || document.hidden || postingPresence)
+    return;
+  if (lastMouse === sentPosition && Date.now() - lastPresence < 2000) return;
+  const currentBoard = board;
+  sentPosition = lastMouse;
+  lastPresence = Date.now();
+  postingPresence = true;
   try {
     const p = await api(bp("presence"), "POST", {
       client,
@@ -435,6 +444,7 @@ async function presence() {
       x: lastMouse.x,
       y: lastMouse.y,
     });
+    if (currentBoard !== board) return;
     const people = p.users.filter((x) => x.client !== client);
     $("#avatars").innerHTML = people
       .slice(0, 5)
@@ -469,7 +479,10 @@ async function presence() {
           "</span></div>",
       )
       .join("");
-  } catch {}
+  } catch {
+  } finally {
+    postingPresence = false;
+  }
 }
 function setTool(t) {
   tool = t;

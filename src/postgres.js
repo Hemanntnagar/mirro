@@ -41,6 +41,33 @@ export async function connect() {
   return DB;
 }
 const DB = {
+  // Fetch the cursor and the visible snapshot in one statement snapshot.
+  // One stamp covers all fields until an object receives a partial change.
+  async initial(board) {
+    const { rows } = await pool.query(
+      `
+      SELECT b.*, COALESCE((SELECT max(seq) FROM events WHERE board=b.id),0) AS cursor,
+        (SELECT json_agg(r) FROM (
+          SELECT object AS id, json_object_agg(field, value::json) AS data,
+            min(stamp) AS base,
+            CASE WHEN min(stamp) <> max(stamp) THEN json_object_agg(field, stamp) END AS stamps
+          FROM cells WHERE board=b.id GROUP BY object
+        ) r) AS entries
+      FROM boards b WHERE b.id=$1`,
+      [board],
+    );
+    const { cursor, entries, ...meta } = rows[0];
+    const stamps = [];
+    const objects = (entries || []).map(
+      ({ id, data, base, stamps: fields }) => {
+        const o = { id, ...data, _base: stamps.length };
+        stamps.push(base);
+        if (fields) o._stamps = fields;
+        return o;
+      },
+    );
+    return { ...meta, initial: { cursor, objects, stamps, reset: true } };
+  },
   prepare(sql) {
     let i = 0;
     const text =
