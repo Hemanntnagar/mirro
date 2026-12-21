@@ -1,0 +1,4 @@
+dist/
+*.sqlite*
+.env
+node_modules/
