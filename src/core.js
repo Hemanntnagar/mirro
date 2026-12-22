@@ -315,80 +315,62 @@ async function sync(db, board, since) {
 }
 const seed = [
   {
-    type: "frame",
-    x: 25,
-    y: 25,
-    w: 715,
-    h: 310,
-    text: "01 / DISCOVERY",
-    color: "#f3f5fa",
-  },
-  {
-    type: "sticky",
-    x: 65,
-    y: 100,
-    w: 185,
-    h: 175,
-    text: "Make onboarding feel effortless",
-    color: "#ffe38f",
-  },
-  {
-    type: "sticky",
-    x: 280,
-    y: 100,
-    w: 185,
-    h: 175,
-    text: "Explore collaboration features",
-    color: "#c9e7fc",
-  },
-  {
-    type: "sticky",
-    x: 495,
-    y: 100,
-    w: 185,
-    h: 175,
-    text: "Listen to customer feedback",
-    color: "#d9efb5",
-  },
-  {
-    type: "frame",
-    x: 25,
-    y: 390,
-    w: 715,
-    h: 310,
-    text: "02 / PRODUCT FLOW",
-    color: "#f3f5fa",
-  },
-  {
-    type: "rect",
-    x: 65,
-    y: 510,
-    w: 165,
+    type: "text",
+    x: 0,
+    y: 0,
+    w: 1000,
     h: 80,
-    text: "User",
-    color: "#e7edfd",
+    text: "Sprint 24 Retro",
+    color: "transparent",
   },
-  {
-    type: "rect",
-    x: 300,
-    y: 510,
-    w: 165,
-    h: 80,
-    text: "Workspace",
-    color: "#e7edfd",
-  },
-  {
-    type: "rect",
-    x: 535,
-    y: 510,
-    w: 165,
-    h: 80,
-    text: "Insight",
-    color: "#e7edfd",
-  },
-  { type: "connector", x: 230, y: 550, w: 70, h: 0, text: "" },
-  { type: "connector", x: 465, y: 550, w: 70, h: 0, text: "" },
+  .../** @type {[string,string,string[]][]} */ ([
+    [
+      "🎉  What went well?",
+      "#b4eed2",
+      [
+        "Shipped dark mode ahead of schedule",
+        "Pair programming really helped!",
+        "Zero downtime during release",
+        "Loved the new demo format",
+      ],
+    ],
+    [
+      "🌧️  What was tricky?",
+      "#ffc6be",
+      [
+        "Too many meetings on Mondays",
+        "Flaky tests slowed us down",
+        "Unclear handoff from design",
+        "PRs sat in review for days",
+      ],
+    ],
+    [
+      "🚀  What to try next?",
+      "#ffea94",
+      [
+        "Block out focus time",
+        "Rotate the review buddy weekly",
+        "Add a release checklist",
+        "Start a Friday learning hour",
+      ],
+    ],
+  ]).flatMap(([text, color, notes], i) => {
+    const x = i * 344;
+    return [
+      { type: "text", x, y: 110, w: 312, h: 55, text, color: "transparent" },
+      ...notes.map((text, j) => ({
+        type: "sticky",
+        x: x + 164 * (j % 2),
+        y: 182 + 164 * Math.floor(j / 2),
+        w: 148,
+        h: 148,
+        text,
+        color,
+      })),
+    ];
+  }),
 ];
+
 async function api(req, env, ctx) {
   const db = env.DB,
     url = new URL(req.url),

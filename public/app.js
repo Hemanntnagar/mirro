@@ -77,7 +77,6 @@ let token =
   camera = { x: 112, y: 92, z: 0.91 },
   drag = null,
   initialized = false,
-  online = true,
   syncBusy = false,
   editing = null,
   client = random(),
@@ -151,6 +150,48 @@ function status(text, good = true) {
     esc(text);
 }
 let frame;
+const timer = document.createElement("button");
+timer.id = "timer";
+timer.title = "Personal timer · click to start or pause, right-click to reset";
+timer.innerHTML =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 4V2m6 6 2-2m-8 8 3-4"/></svg><span>05:00</span>';
+$("#notify").before(timer);
+let remaining = 300,
+  deadline = 0,
+  timerInterval;
+function displayTime() {
+  timer.lastElementChild.textContent = [
+    Math.floor(remaining / 60),
+    remaining % 60,
+  ]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+  timer.classList.toggle("running", !!deadline);
+}
+function pauseTimer() {
+  clearInterval(timerInterval);
+  deadline = 0;
+  displayTime();
+}
+timer.oncontextmenu = (e) => {
+  e.preventDefault();
+  remaining = 300;
+  pauseTimer();
+};
+timer.onclick = () => {
+  if (deadline) return pauseTimer();
+  if (!remaining) remaining = 300;
+  deadline = Date.now() + remaining * 1000;
+  displayTime();
+  timerInterval = setInterval(() => {
+    remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    displayTime();
+    if (!remaining) {
+      pauseTimer();
+      toast("Time’s up!");
+    }
+  }, 250);
+};
 function scheduleRender() {
   if (!frame)
     frame = requestAnimationFrame(() => {
@@ -191,20 +232,24 @@ function fit() {
     minY = Math.min(...a.map((o) => o.y || 0)),
     maxX = Math.max(...a.map((o) => (o.x || 0) + Math.abs(o.w || 0))),
     maxY = Math.max(...a.map((o) => (o.y || 0) + Math.abs(o.h || 0)));
+  const left = innerWidth < 600 ? 64 : 96;
   const w =
       scene.clientWidth -
-      ($("#assistant").classList.contains("hidden") ? 135 : 445),
-    h = scene.clientHeight - 150;
+      left -
+      ($("#assistant").classList.contains("hidden") ? 14 : 356),
+    h = scene.clientHeight - 128;
   camera.z = Math.max(
-    0.15,
+    0.05,
     Math.min(1.2, w / (maxX - minX + 50), h / (maxY - minY + 50)),
   );
-  camera.x = 92 + (w - (maxX - minX) * camera.z) / 2 - minX * camera.z;
-  camera.y = 76 + (h - (maxY - minY) * camera.z) / 2 - minY * camera.z;
+  camera.x = left + (w - (maxX - minX) * camera.z) / 2 - minX * camera.z;
+  camera.y = 59 + (h - (maxY - minY) * camera.z) / 2 - minY * camera.z;
   updateCamera();
 }
 const palette = [
-  "#ffe38f",
+  "#ffea94",
+  "#b4eed2",
+  "#ffc6be",
   "#c9e7fc",
   "#d9efb5",
   "#ffc8d4",
@@ -290,6 +335,7 @@ function render() {
       h,
       o.type,
       o.color,
+      o.z,
       selected.has(o.id),
       canEdit(),
       o.text,
@@ -313,8 +359,10 @@ function render() {
           : o.type === "frame"
             ? "#f3f5fa"
             : "#eef4ff"),
-      zIndex: o.type === "frame" ? 0 : 2,
+      zIndex: o.type === "frame" ? 0 : 2 + Math.max(0, o.z || 0),
     });
+    if (o.type === "text" && o.color === "transparent")
+      el.classList.add(w >= 600 ? "headline" : "topic");
     el.textContent = o.text || "";
     if (selected.has(o.id) && canEdit()) {
       const h = document.createElement("span");
@@ -327,9 +375,11 @@ function render() {
   window.dispatchEvent(
     new CustomEvent("mirro:render", {
       detail: {
-        shapes: arr.filter(
-          (o) => visible.has(o.id) && !["frame", "text"].includes(o.type),
-        ),
+        shapes: arr
+          .filter(
+            (o) => visible.has(o.id) && !["frame", "text"].includes(o.type),
+          )
+          .sort((a, b) => (a.z || 0) - (b.z || 0)),
         camera: { ...camera },
         width: W,
         height: H,
@@ -469,10 +519,8 @@ async function syncNow() {
     }
     if (changed && !drag) render();
     if (changed || queue.length) storeLocal();
-    online = true;
     status(queue.length ? "Syncing…" : "All changes saved");
   } catch (e) {
-    online = false;
     status(
       e.status === 401
         ? "Session expired · sign in"
@@ -552,7 +600,7 @@ function setTool(t) {
 function newObject(type, p, extra = {}) {
   const id = random(),
     defaults = {
-      sticky: [175, 145, "New idea", palette[0]],
+      sticky: [148, 148, "New idea", palette[0]],
       rect: [175, 85, "Shape", "#eef4ff"],
       ellipse: [135, 100, "", "#e4efff"],
       text: [230, 85, "Text", "#ffffff"],
@@ -565,6 +613,10 @@ function newObject(type, p, extra = {}) {
       id,
       patch: {
         type,
+        z: Math.min(
+          1e7,
+          1 + Math.max(0, ...[...objs.values()].map((o) => o.z || 0)),
+        ),
         x: Math.round(p.x),
         y: Math.round(p.y),
         w,
@@ -656,7 +708,9 @@ scene.addEventListener("pointerdown", (e) => {
     return;
   }
   if (!id) {
-    selected.clear();
+    if (!e.shiftKey) selected.clear();
+    drag = { kind: "marquee", sx: p.x, sy: p.y, base: new Set(selected) };
+    scene.setPointerCapture(e.pointerId);
     render();
     return;
   }
@@ -676,6 +730,10 @@ scene.addEventListener("pointerdown", (e) => {
   };
   scene.setPointerCapture(e.pointerId);
 });
+const marquee = document.createElement("div");
+marquee.className = "marquee";
+world.append(marquee);
+marquee.hidden = true;
 scene.addEventListener("pointermove", (e) => {
   lastMouse = pos(e);
   if (!drag) return;
@@ -688,6 +746,35 @@ scene.addEventListener("pointermove", (e) => {
   const p = pos(e),
     dx = p.x - drag.sx,
     dy = p.y - drag.sy;
+  if (drag.kind === "marquee") {
+    const x = Math.min(p.x, drag.sx),
+      y = Math.min(p.y, drag.sy),
+      w = Math.abs(dx),
+      h = Math.abs(dy);
+    marquee.hidden = false;
+    Object.assign(marquee.style, {
+      left: x + "px",
+      top: y + "px",
+      width: w + "px",
+      height: h + "px",
+    });
+    selected = new Set(drag.base);
+    for (const o of objs.values()) {
+      if (
+        !o.deleted &&
+        o.type !== "connector" &&
+        o.x < x + w &&
+        o.x + o.w > x &&
+        o.y < y + h &&
+        o.y + o.h > y &&
+        (o.type !== "frame" ||
+          (o.x >= x && o.y >= y && o.x + o.w <= x + w && o.y + o.h <= y + h))
+      )
+        selected.add(o.id);
+    }
+    scheduleRender();
+    return;
+  }
   for (const o of drag.originals) {
     if (drag.kind === "resize" && o.id === drag.id)
       objs.set(o.id, {
@@ -700,10 +787,20 @@ scene.addEventListener("pointermove", (e) => {
   }
   scheduleRender();
 });
+scene.addEventListener("pointercancel", () => {
+  marquee.hidden = true;
+  for (const o of drag?.originals ?? []) objs.set(o.id, o);
+  drag = null;
+  scheduleRender();
+});
 scene.addEventListener("pointerup", () => {
   if (!drag) return;
   const d = drag;
   drag = null;
+  if (d.kind === "marquee") {
+    marquee.hidden = true;
+    return;
+  }
   if (d.kind === "pan") return;
   const edits = [];
   for (const old of d.originals) {
@@ -919,9 +1016,11 @@ function side(title, sub, html, props) {
 action($("#closePanel")).onclick = () => {
   $("#assistant").classList.add("hidden");
   $("#openPanel").classList.remove("hidden");
+  if (initialized) fit();
 };
 action($("#openPanel")).onclick = () => {
   $("#assistant").classList.remove("hidden");
+  if (innerWidth >= 760) fit();
   $("#openPanel").classList.add("hidden");
 };
 action($("#sideClose")).onclick = () => {
@@ -1198,6 +1297,34 @@ function exportSVG() {
     height = Math.max(600, ...list.map((o) => o.y + o.h)) + 80,
     minX = Math.min(0, ...list.map((o) => o.x)) - 20,
     minY = Math.min(0, ...list.map((o) => o.y)) - 20;
+  const measure = document.createElement("canvas").getContext("2d");
+  function label(o) {
+    const heading = o.type === "text" && o.color === "transparent";
+    const centered = heading || !["frame", "text"].includes(o.type);
+    let size = heading ? (o.w >= 600 ? 44 : 23) : 16;
+    const x = o.x + (centered ? o.w / 2 : 12);
+    let lines;
+    do {
+      measure.font = (heading ? "bold " : "") + size + "px sans-serif";
+      lines = [];
+      for (const paragraph of (o.text || "").split("\n")) {
+        let line = "";
+        for (const word of paragraph.split(/\s+/)) {
+          const next = line ? line + " " + word : word;
+          if (line && measure.measureText(next).width > o.w - 22) {
+            lines.push(line);
+            line = word;
+          } else line = next;
+        }
+        lines.push(line);
+      }
+      if (lines.length * size * 1.3 <= o.h - 10 || size <= 9) break;
+      size--;
+    } while (true);
+    const y =
+      o.y + (centered ? (o.h - lines.length * size * 1.3) / 2 : 10) + size;
+    return `<text font-family="sans-serif" font-size="${size}" font-weight="${heading ? 700 : 400}" fill="#25253a" text-anchor="${centered ? "middle" : "start"}">${lines.map((t, i) => `<tspan x="${x}" y="${y + i * size * 1.3}">${esc(t)}</tspan>`).join("")}</text>`;
+  }
   const markup = list
     .sort(
       (a, b) => (a.type === "frame" ? -1 : 0) - (b.type === "frame" ? -1 : 0),
@@ -1214,7 +1341,7 @@ function exportSVG() {
           x2 +
           '" y2="' +
           y2 +
-          '" stroke="#66738d" stroke-width="2"/>'
+          '" stroke="#66738d" stroke-width="2" marker-end="url(#tip)"/>'
         );
       }
       const shape =
@@ -1242,26 +1369,7 @@ function exportSVG() {
             esc(o.color || "#fff") +
             '" stroke="#ddd" rx="5"/>';
       return (
-        shape +
-        '<text x="' +
-        (o.x + 12) +
-        '" y="' +
-        (o.y + 24) +
-        '" font-family="sans-serif" font-size="15" fill="#30354b">' +
-        esc(o.text || "")
-          .split("\n")
-          .map(
-            (t, i) =>
-              '<tspan x="' +
-              (o.x + 12) +
-              '" dy="' +
-              (i ? 20 : 0) +
-              '">' +
-              t +
-              "</tspan>",
-          )
-          .join("") +
-        "</text>"
+        (o.type === "text" && o.color === "transparent" ? "" : shape) + label(o)
       );
     })
     .join("");
@@ -1279,7 +1387,11 @@ function exportSVG() {
       (width - minX) +
       " " +
       (height - minY) +
-      '"><rect width="100%" height="100%" fill="#fff"/>' +
+      '"><defs><marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6" fill="none" stroke="#66738d"/></marker></defs><rect x="' +
+      minX +
+      '" y="' +
+      minY +
+      '" width="100%" height="100%" fill="#fff"/>' +
       markup +
       "</svg>",
     width: width - minX,
@@ -1333,7 +1445,8 @@ action($("#export")).onclick = () => {
 const shortcuts = [
   "N then Enter — Add a note at the center",
   "Tab then Enter — Edit a focused object",
-  "V — Select",
+  "V — Select or drag around a group",
+  "Shift — Add to selection",
   "H — Pan",
   "N — Sticky note",
   "R — Rectangle",
@@ -1355,9 +1468,26 @@ action($("#help")).onclick = () =>
       shortcuts.map((t) => '<div class="item">' + esc(t) + "</div>").join(""),
     { shortcuts },
   );
-action($("#more")).onclick = () => {
-  $("#help").click();
-};
+const moreTools = document.createElement("div");
+moreTools.id = "moreTools";
+moreTools.popover = "auto";
+document.body.append(moreTools);
+for (const [id, label] of [
+  ["notify", "Notifications"],
+  ["history", "Version history"],
+  ["export", "Export board"],
+  ["help", "Keyboard shortcuts"],
+]) {
+  const item = document.createElement("button");
+  item.textContent = label;
+  item.onclick = () => {
+    moreTools.hidePopover();
+    $("#" + id).click();
+  };
+  moreTools.append(item);
+}
+$("#more").setAttribute("popovertarget", "moreTools");
+
 async function loadBoard(id) {
   window.mirroReplica?.reset();
   disconnectLive?.();
@@ -1467,7 +1597,7 @@ async function boardsModal() {
         .join("") +
       '<option value="">Create workspace…</option></select><input id="workspaceName" placeholder="Workspace name" ' +
       (ws.workspaces.length ? "hidden" : "") +
-      '><label>New board</label><input id="newName" placeholder="Board name"><select id="template"><option value="">Blank canvas</option><option value="demo">Product discovery</option><option value="journey">User journey</option><option value="retro">Retrospective</option></select><button id="createBoard" class="primary full">Create board</button>',
+      '><label>New board</label><input id="newName" placeholder="Board name"><select id="template"><option value="">Blank canvas</option><option value="demo">Sprint 24 Retro</option><option value="journey">User journey</option><option value="retro">Retrospective</option></select><button id="createBoard" class="primary full">Create board</button>',
     { boards: r.boards, workspaces: ws.workspaces },
   );
   $$("[data-board]").forEach(
@@ -1657,7 +1787,7 @@ async function init() {
     if (bs.boards.length) await loadBoard(bs.boards[0].id);
     else {
       const r = await api("boards", "POST", {
-        name: "Product discovery",
+        name: "Sprint 24 Retro",
         template: "demo",
       });
       await loadBoard(r.id);

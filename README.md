@@ -6,9 +6,15 @@ See the [migration guide](MIGRATION.md) for the Next.js, Fastify and PostgreSQL 
 
 Open the app to get a guest workspace. Use the avatar to register and retain your guest boards, or sign in to another account. After registration, open Account and create a one-time recovery code. Save it privately. Click the Mirro logo to switch boards or create a workspace. Share creates a role-specific link valid for seven days. Open it in another browser profile to simulate another person.
 
+## Sprint 24 Retro
+
+New guests start with twelve editable stickies. Existing boards stay intact. Use **Boards → Sprint 24 Retro** in the new board template list to create another copy. Drag on empty canvas to select several notes, Shift-drag to extend the selection, then choose **Cluster stickies**. Click the five-minute personal timer to start or pause and right-click to reset. The toolbar’s **More tools** menu keeps history and notifications available on phones.
+
+Sticky notes use the bundled Latin subset of Kalam under the [SIL Open Font License](KALAM-LICENSE.txt). SVG, PNG and print use a portable sans-serif font with wrapped labels.
+
 ## Walkthrough
 
-1. Create a retrospective board. Press N and click to place a sticky note. Double-click to edit. Shift-click several notes and select **Cluster stickies**. Use Alt-drag to pan, the wheel to zoom and the zoom percentage to fit.
+1. Create a retrospective board. Press N and click to place a sticky note. Double-click to edit. Shift-click several notes and select **Cluster stickies**. Use Alt-drag to pan, Ctrl or Cmd plus the wheel to zoom and the zoom percentage to fit.
 2. Invite an editor, commenter and viewer. Edit different fields of the same note. Turn one client's network off with the tab open, move a note, then reconnect. The other client should receive the move.
 3. Click the comment tool and choose a note. Mention another board member using @ followed by their display name. The recipient can open the bell to read notifications.
 4. Save a checkpoint in version history. Ask the facilitator to draw the architecture of a URL shortener, or try **Client → Queue → Worker → Database**. Move a component to see the connector follow. Undo and redo from the requesting account. Summarize the board to create an editable action list.
@@ -59,7 +65,7 @@ Object types are sticky, rect, ellipse, text, connector and frame. The server ch
 
 ## Deployment
 
-Import the repository into Vercel using Node 24. Attach a dedicated Neon database with DATABASE_URL. The function initializes tables from drizzle/0000_initial.sql. vercel.json routes board URLs to the static client and API paths to api/index.js. The Vercel production entry point disables evaluation. The build script also emits a standalone Worker bundle for a separately provisioned D1 binding. The live site uses PostgreSQL.
+Import the repository into Vercel using Node 24. Attach a dedicated Neon database with DATABASE_URL. The function initializes tables from drizzle/pg. vercel.json routes board URLs to the static client and API paths to api/index.js. The Vercel entry point honors EVAL_ENABLED, including production. Enable only for evaluation. Facilitation runs locally by default. With MIRRO_HOSTED_AI=true and no direct OpenAI key, Vercel uses AI Gateway with project OIDC to send board context to OpenAI, falling back to local logic on errors. The build script also emits a standalone Worker bundle for a separately provisioned D1 binding. The live site uses PostgreSQL.
 
 ## Release review
 

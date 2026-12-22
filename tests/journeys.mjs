@@ -39,6 +39,22 @@ try {
     return report.violations.length;
   };
 
+  await p.click("#timer");
+  await p.waitForFunction(
+    () => document.querySelector("#timer").textContent === "04:59",
+  );
+  await p.click("#timer");
+  await p.click("#timer", { button: "right" });
+  assert.equal(await p.textContent("#timer"), "05:00");
+  const note = await p
+    .getByText("Shipped dark mode ahead of schedule", { exact: true })
+    .boundingBox();
+  await p.mouse.move(note.x - 4, note.y - 4);
+  await p.mouse.down();
+  await p.mouse.move(note.x + note.width * 1.5, note.y + note.height * 0.8);
+  await p.mouse.up();
+  assert.equal(await p.locator(".sticky.selected").count(), 2);
+  await p.mouse.click(note.x - 4, note.y - 4);
   await p.keyboard.press("n");
   await p.keyboard.press("Enter");
   const input = p.getByLabel("Object text", { exact: true });

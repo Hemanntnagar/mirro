@@ -78,3 +78,19 @@ test("provider boundary limits context, remaps IDs and falls back for incomplete
   ];
   assert.deepEqual((await run("cluster")).edits[1], { id: "note", x: 1, y: 2 });
 });
+test("retro suggestions distinguish completed work and critique specific components", () => {
+  const notes = [
+    "Shipped dark mode",
+    "Rotate review buddies",
+    "Block out focus time",
+  ].map((text, i) => ({ ...note, text, id: String(i) }));
+  const actions = draft("summary", notes).summary.split("Action items")[1];
+  assert.doesNotMatch(actions, /Shipped/);
+  assert.match(actions, /Rotate review buddies/);
+  const frames = draft("cluster", notes).edits.filter(
+    (o) => o.type === "frame",
+  );
+  assert.equal(frames.length, 3);
+  const result = draft("critique", [{ ...note, type: "rect", text: "Redis" }]);
+  assert.match(result.comments[0].text, /cache misses/);
+});

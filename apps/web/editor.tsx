@@ -15,7 +15,7 @@ export function Editor() {
         </Control>
         <div className="sep"></div>
         <Control id="boardTitle" className="board-title">
-          Product discovery <span className="chev">⌄</span>
+          Sprint 24 Retro <span className="chev">⌄</span>
         </Control>
         <span className="save" id="status" role="status">
           <span className="syncDot"></span> Connecting
@@ -169,8 +169,8 @@ export function Editor() {
           <div className="panel-head">
             <div className="ai-icon" data-icon="sparkles"></div>
             <div>
-              <h2>Facilitator</h2>
-              <div className="muted">Your canvas, made smarter.</div>
+              <h2>AI Facilitator</h2>
+              <div className="muted">Work with your board</div>
             </div>
             <Control
               id="closePanel"
@@ -180,7 +180,7 @@ export function Editor() {
             ></Control>
           </div>
           <div className="panel-content">
-            <div className="eyebrow">AI TOOLS</div>
+            <div className="eyebrow">QUICK ACTIONS</div>
             <Control className="ai-option" data-ai="cluster">
               <span className="ai-tile purple" data-icon="layers"></span>
               <span>
@@ -214,7 +214,7 @@ export function Editor() {
               <span className="option-arrow">›</span>
             </Control>
             <div className="prompt-area" id="promptArea">
-              <label htmlFor="prompt">Describe what to create</label>
+              <label htmlFor="prompt">Diagram prompt</label>
               <textarea
                 id="prompt"
                 placeholder="e.g. Draw the architecture of a URL shortener"

@@ -23,11 +23,15 @@ export default {
       {
         DB,
         clientIP: ipAddress(request),
-        EVAL_ENABLED:
-          process.env.VERCEL_ENV === "production"
-            ? "false"
-            : process.env.EVAL_ENABLED,
-        OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+        EVAL_ENABLED: process.env.EVAL_ENABLED,
+        gatewayToken:
+          process.env.MIRRO_HOSTED_AI === "true"
+            ? process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN
+            : undefined,
+        OPENAI_API_KEY:
+          process.env.MIRRO_HOSTED_AI === "true"
+            ? process.env.OPENAI_API_KEY
+            : undefined,
         OPENAI_MODEL: process.env.OPENAI_MODEL,
       },
       { waitUntil },

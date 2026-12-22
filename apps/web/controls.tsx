@@ -248,7 +248,7 @@ function DialogBody({ view: v }: { view: DialogView }) {
           <input id="newName" placeholder="Board name" />
           <select id="template" aria-label="Board template">
             <option value="">Blank canvas</option>
-            <option value="demo">Product discovery</option>
+            <option value="demo">Sprint 24 Retro</option>
             <option value="journey">User journey</option>
             <option value="retro">Retrospective</option>
           </select>
