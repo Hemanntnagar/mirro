@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { sql, eq, like } from "drizzle-orm";
@@ -14,19 +16,43 @@ export async function connect() {
   return ready;
 }
 async function initialize() {
-  const client = await pool.connect();
-  const lock = drizzle(client);
+  const db = drizzle(pool);
+  const migrationsFolder = process.cwd() + "/drizzle/pg";
+  const journal = JSON.parse(
+    readFileSync(migrationsFolder + "/meta/_journal.json", "utf8"),
+  );
+  let current = false;
   try {
-    await lock.execute(sql`select pg_advisory_lock(8675309)`);
-    await migrate(lock, { migrationsFolder: process.cwd() + "/drizzle/pg" });
-  } finally {
+    const result = await pool.query(
+      "SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 1",
+    );
+    current = Number(result.rows[0]?.created_at) >= journal.entries.at(-1).when;
+  } catch (error) {
+    if (!["42P01", "3F000"].includes(error.code)) throw error;
+  }
+  if (!current) {
+    // Session locks require a dedicated connection. A transaction pool can
+    // route the unlock to another backend and strand subsequent cold starts.
+    const client = new pg.Client({
+      connectionString:
+        process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL,
+      connectionTimeoutMillis: 8000,
+      statement_timeout: 15000,
+      query_timeout: 18000,
+    });
     try {
-      await lock.execute(sql`select pg_advisory_unlock(8675309)`);
+      await client.connect();
+      // Hold a transaction-scoped lock on a separate connection while Drizzle
+      // runs its own migration transaction. This also supports pooled-only URLs.
+      await client.query("BEGIN");
+      await client.query("SET LOCAL lock_timeout = '8s'");
+      await client.query("SELECT pg_advisory_xact_lock(8675310)");
+      await migrate(db, { migrationsFolder });
+      await client.query("COMMIT");
     } finally {
-      client.release();
+      await client.end();
     }
   }
-  const db = drizzle(pool);
   if (!process.env.BETTER_AUTH_SECRET) {
     const [migrated] = await db
       .select({ id: accounts.id })
