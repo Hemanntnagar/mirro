@@ -5,6 +5,7 @@ d=$(mktemp -d /tmp/mirro-test.XXXXXXXX)
 initdb -D "$d/data" -A trust --locale=C -E UTF8 >/dev/null
 pg_ctl -D "$d/data" -l "$d/log" -o "-k $d -c listen_addresses='' -p 54382" start
 trap 'pg_ctl -D "$d/data" stop' EXIT
+unset DATABASE_URL_UNPOOLED
 export PGHOST=$d PGPORT=54382 PGDATABASE=postgres MIRRO_TEST_POSTGRES=1 DATABASE_URL="postgresql:///postgres?host=$d&port=54382"
 unset BASE_URL PGUSER PGSERVICE
 if [[ ${MIRRO_SERVER:-} == apps/api/server.mjs ]]; then export BETTER_AUTH_SECRET=$(openssl rand -hex 32); else unset BETTER_AUTH_SECRET; fi
