@@ -1,3 +1,6 @@
+// The standalone build uses native elements. Next dispatches these commands from React.
+const controls = window.mirroControls;
+const action = (element) => controls?.action(element) ?? element;
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)];
 const paths = {
@@ -126,6 +129,8 @@ async function api(path, method = "GET", data) {
   }).then(parse);
 }
 const bp = (path = "") => "boards/" + board + (path ? "/" + path : "");
+let outbox;
+let disconnectLive;
 function storeLocal() {
   if (initialized && board) {
     try {
@@ -228,6 +233,7 @@ function endpoints(o) {
   }
   return [...boundary(a, start, end), ...boundary(b, end, start)];
 }
+window.addEventListener("mirro:ready", scheduleRender);
 function render() {
   const arr = [...objs.values()].filter((o) => !o.deleted),
     W = scene.clientWidth,
@@ -318,12 +324,32 @@ function render() {
   }
   for (const el of [...layer.children])
     if (!visible.has(el.dataset.id) && editing !== el.dataset.id) el.remove();
+  window.dispatchEvent(
+    new CustomEvent("mirro:render", {
+      detail: {
+        shapes: arr.filter(
+          (o) => visible.has(o.id) && !["frame", "text"].includes(o.type),
+        ),
+        camera: { ...camera },
+        width: W,
+        height: H,
+      },
+    }),
+  );
   edges.innerHTML =
     '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="none" stroke="#66738d" stroke-width="1.5"/></marker></defs>' +
     edgeHtml;
   updateButtons();
 }
 function updateButtons() {
+  if (controls)
+    return controls.update({
+      tool,
+      role,
+      busy: pendingAI,
+      undo: !!undoStack.length,
+      redo: !!redoStack.length,
+    });
   $("#undo").disabled = pendingAI || !canEdit() || !undoStack.length;
   $("#redo").disabled = pendingAI || !canEdit() || !redoStack.length;
   $$("[data-tool]").forEach((b) => {
@@ -373,6 +399,7 @@ function transact(edits, record = true) {
   }));
   updateLocal(stamped);
   queue.push(...stamped);
+  outbox?.add(stamped);
   storeLocal();
   render();
   syncNow();
@@ -419,13 +446,22 @@ async function syncNow() {
       const batch = queue.slice(0, 60);
       await api(bp("sync"), "POST", { edits: batch });
       if (board !== thisBoard) return;
+      outbox?.ack(batch);
       queue.splice(0, batch.length);
+      storeLocal();
     }
-    const data = await api(bp("sync") + "?since=" + cursor);
+    const replica = window.mirroReplica;
+    const data = await api(
+      bp("sync") + "?since=" + cursor + (replica ? "&format=yjs" : ""),
+    );
     if (board !== thisBoard || drag) return;
-    const changed = data.reset || data.updates?.length;
-    if (data.reset) confirmed = new Map(data.objects.map((o) => [o.id, o]));
-    else for (const update of data.updates || []) merge(update);
+    const changed = data.reset || data.delta || data.updates?.length;
+    if (data.reset) {
+      replica?.reset();
+      confirmed = new Map(data.objects.map((o) => [o.id, o]));
+    } else if (data.delta) {
+      clock = Math.max(clock, replica.apply(data.delta, confirmed));
+    } else for (const update of data.updates || []) merge(update);
     cursor = data.cursor;
     if (changed) {
       objs = new Map(confirmed);
@@ -707,23 +743,23 @@ scene.addEventListener(
 );
 $$("[data-tool]").forEach(
   (b) =>
-    (b.onclick = () => {
+    (action(b).onclick = () => {
       connectorStart = null;
       setTool(b.dataset.tool);
     }),
 );
-$("#plus").onclick = () => zoom(camera.z * 1.2);
-$("#minus").onclick = () => zoom(camera.z / 1.2);
-$("#fit").onclick = $("#zoom").onclick = fit;
-$("#undo").onclick = undo;
-$("#redo").onclick = redo;
+action($("#plus")).onclick = () => zoom(camera.z * 1.2);
+action($("#minus")).onclick = () => zoom(camera.z / 1.2);
+action($("#fit")).onclick = action($("#zoom")).onclick = fit;
+action($("#undo")).onclick = undo;
+action($("#redo")).onclick = redo;
 function del() {
   transact([...selected].map((id) => ({ id, patch: { deleted: true } })));
   selected.clear();
   render();
 }
-$("#deleteSelected").onclick = del;
-$("#duplicate").onclick = () => {
+action($("#deleteSelected")).onclick = del;
+action($("#duplicate")).onclick = () => {
   const edits = [...selected].map((id) => ({
     id: random(),
     patch: {
@@ -738,11 +774,12 @@ $("#duplicate").onclick = () => {
   render();
 };
 let modalTrigger;
-function modal(title, html) {
+function modal(title, html, props = {}) {
   if ($("#modal").classList.contains("hidden"))
     modalTrigger = document.activeElement;
   $("#modalTitle").textContent = title;
-  $("#modalBody").innerHTML = html;
+  if (controls) controls.dialog(title, props);
+  else $("#modalBody").innerHTML = html();
   $("#modal").classList.remove("hidden");
   (
     $("#modalBody input, #modalBody textarea, #modalBody button") ||
@@ -767,14 +804,15 @@ $("#modal").onkeydown = (e) => {
     (e.shiftKey ? last : first).focus();
   }
 };
-$("#modalClose").onclick = closeModal;
+action($("#modalClose")).onclick = closeModal;
 $("#modal").onclick = (e) => {
   if (e.target === $("#modal")) closeModal();
 };
-$("#color").onclick = () => {
+action($("#color")).onclick = () => {
   modal(
     "Fill color",
-    '<div class="swatches">' +
+    () =>
+      '<div class="swatches">' +
       palette
         .map(
           (c) =>
@@ -788,10 +826,11 @@ $("#color").onclick = () => {
         )
         .join("") +
       "</div>",
+    { palette },
   );
   $$("[data-color]").forEach(
     (b) =>
-      (b.onclick = () => {
+      (action(b).onclick = () => {
         transact(
           [...selected].map((id) => ({
             id,
@@ -868,23 +907,24 @@ document.addEventListener("keydown", (e) => {
       }[key],
     );
 });
-function side(title, sub, html) {
+function side(title, sub, html, props) {
   $("#assistant").classList.add("hidden");
   $("#openPanel").classList.add("hidden");
   $("#sidePanel").classList.remove("hidden");
   $("#sideTitle").textContent = title;
   $("#sideSub").textContent = sub;
-  $("#sideContent").innerHTML = html;
+  if (controls) controls.panel(title, props);
+  else $("#sideContent").innerHTML = html();
 }
-$("#closePanel").onclick = () => {
+action($("#closePanel")).onclick = () => {
   $("#assistant").classList.add("hidden");
   $("#openPanel").classList.remove("hidden");
 };
-$("#openPanel").onclick = () => {
+action($("#openPanel")).onclick = () => {
   $("#assistant").classList.remove("hidden");
   $("#openPanel").classList.add("hidden");
 };
-$("#sideClose").onclick = () => {
+action($("#sideClose")).onclick = () => {
   sideMode = "";
   $("#sidePanel").classList.add("hidden");
   $("#openPanel").classList.remove("hidden");
@@ -898,39 +938,41 @@ async function showComments(id) {
   side(
     "Comments",
     objs.get(id)?.text?.slice(0, 60) || "Selected object",
-    comments
-      .map(
-        (c) =>
-          '<div class="item" style="padding-left:' +
-          (c.parent ? 15 : 0) +
-          'px"><b>' +
-          esc(c.name) +
-          (c.resolved ? " · Resolved" : "") +
-          '</b><div class="comment-text">' +
-          esc(c.text) +
-          "</div><small>" +
-          new Date(c.created).toLocaleString() +
-          "</small>" +
-          (role !== "viewer"
-            ? '<div class="row"><button data-reply="' +
-              esc(c.id) +
-              '">Reply</button> <button data-resolve="' +
-              esc(c.id) +
-              '">' +
-              (c.resolved ? "Reopen" : "Resolve") +
-              "</button></div>"
-            : "") +
-          "</div>",
-      )
-      .join("") +
+    () =>
+      comments
+        .map(
+          (c) =>
+            '<div class="item" style="padding-left:' +
+            (c.parent ? 15 : 0) +
+            'px"><b>' +
+            esc(c.name) +
+            (c.resolved ? " · Resolved" : "") +
+            '</b><div class="comment-text">' +
+            esc(c.text) +
+            "</div><small>" +
+            new Date(c.created).toLocaleString() +
+            "</small>" +
+            (role !== "viewer"
+              ? '<div class="row"><button data-reply="' +
+                esc(c.id) +
+                '">Reply</button> <button data-resolve="' +
+                esc(c.id) +
+                '">' +
+                (c.resolved ? "Reopen" : "Resolve") +
+                "</button></div>"
+              : "") +
+            "</div>",
+        )
+        .join("") +
       (comments.length ? "" : '<div class="empty">No comments yet.</div>') +
       (role !== "viewer"
         ? '<div class="comment-form"><label id="replyLabel">Add comment</label><textarea id="commentText" placeholder="Use @name to mention someone"></textarea><button id="sendComment" class="primary full">Post comment</button></div>'
         : ""),
+    { comments, role },
   );
   $$("[data-reply]").forEach(
     (b) =>
-      (b.onclick = () => {
+      (action(b).onclick = () => {
         replyTo = b.dataset.reply;
         $("#replyLabel").textContent = "Reply to thread";
         $("#commentText").focus();
@@ -938,7 +980,7 @@ async function showComments(id) {
   );
   $$("[data-resolve]").forEach(
     (b) =>
-      (b.onclick = async () => {
+      (action(b).onclick = async () => {
         await api(bp("comments/" + b.dataset.resolve), "PATCH", {
           resolved: !comments.find((c) => c.id === b.dataset.resolve).resolved,
         });
@@ -946,7 +988,7 @@ async function showComments(id) {
       }),
   );
   if ($("#sendComment"))
-    $("#sendComment").onclick = async () => {
+    action($("#sendComment")).onclick = async () => {
       const text = $("#commentText").value.trim();
       if (!text) return;
       await api(bp("comments"), "POST", { object: id, text, parent: replyTo });
@@ -954,35 +996,38 @@ async function showComments(id) {
       showComments(id);
     };
 }
-$("#commentSelect").onclick = () => showComments([...selected][0]);
-$("#notify").onclick = async () => {
+action($("#commentSelect")).onclick = () => showComments([...selected][0]);
+action($("#notify")).onclick = async () => {
   const r = await api("notifications");
   side(
     "Notifications",
     "Mentions and updates",
-    r.notifications
-      .map(
-        (n) =>
-          '<div class="item ' +
-          (!n.read ? "unread" : "") +
-          '">' +
-          esc(n.text) +
-          "<small>" +
-          new Date(n.created).toLocaleString() +
-          "</small></div>",
-      )
-      .join("") || '<div class="empty">You are all caught up.</div>',
+    () =>
+      r.notifications
+        .map(
+          (n) =>
+            '<div class="item ' +
+            (!n.read ? "unread" : "") +
+            '">' +
+            esc(n.text) +
+            "<small>" +
+            new Date(n.created).toLocaleString() +
+            "</small></div>",
+        )
+        .join("") || '<div class="empty">You are all caught up.</div>',
+    { items: r.notifications },
   );
   await api("notifications", "POST", {});
 };
-$("#history").onclick = async () => {
+action($("#history")).onclick = async () => {
   const r = await api(bp("versions"));
   side(
     "Version history",
     "Saved checkpoints",
-    (canEdit()
-      ? '<input id="checkpointName" placeholder="Checkpoint name"><button id="saveVersion" class="primary full">Save checkpoint</button>'
-      : "") +
+    () =>
+      (canEdit()
+        ? '<input id="checkpointName" placeholder="Checkpoint name"><button id="saveVersion" class="primary full">Save checkpoint</button>'
+        : "") +
       r.versions
         .map(
           (v) =>
@@ -1000,16 +1045,17 @@ $("#history").onclick = async () => {
         )
         .join("") +
       (r.versions.length ? "" : '<div class="empty">No checkpoints yet.</div>'),
+    { versions: r.versions, editable: canEdit() },
   );
   if ($("#saveVersion"))
-    $("#saveVersion").onclick = async () => {
+    action($("#saveVersion")).onclick = async () => {
       await api(bp("versions"), "POST", { name: $("#checkpointName").value });
       toast("Checkpoint saved");
       $("#history").click();
     };
   $$("[data-restore]").forEach(
     (b) =>
-      (b.onclick = async () => {
+      (action(b).onclick = async () => {
         if (
           confirm(
             "Restore this version? A checkpoint of the current board will be saved.",
@@ -1023,12 +1069,13 @@ $("#history").onclick = async () => {
       }),
   );
 };
-$("#share").onclick = async () => {
+action($("#share")).onclick = async () => {
   if (role !== "owner") return toast("Only the owner can create invite links");
   const r = await api(bp("members"));
   modal(
     "Share board",
-    "<p>People with access</p>" +
+    () =>
+      "<p>People with access</p>" +
       r.members
         .map(
           (m) =>
@@ -1042,9 +1089,10 @@ $("#share").onclick = async () => {
       (role === "owner"
         ? '<hr><label>Invite with a link</label><select id="inviteRole"><option value="editor">Can edit</option><option value="commenter">Can comment</option><option value="viewer">Can view</option></select><button class="primary full" id="createInvite">Create invite link</button><input id="inviteLink" readonly placeholder="Invite link appears here">'
         : ""),
+    { members: r.members },
   );
   if ($("#createInvite"))
-    $("#createInvite").onclick = async () => {
+    action($("#createInvite")).onclick = async () => {
       const r = await api(bp("share"), "POST", {
         role: $("#inviteRole").value,
       });
@@ -1127,13 +1175,13 @@ async function runAI(kind) {
 }
 $$("[data-ai]").forEach(
   (b) =>
-    (b.onclick = () => {
+    (action(b).onclick = () => {
       if (b.dataset.ai === "diagram") $("#prompt").focus();
       else runAI(b.dataset.ai);
     }),
 );
-$("#generate").onclick = () => runAI("diagram");
-$("#voice").onclick = () => {
+action($("#generate")).onclick = () => runAI("diagram");
+action($("#voice")).onclick = () => {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!R) return toast("Speech recognition unavailable in this browser");
   const r = new R();
@@ -1245,17 +1293,19 @@ function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$("#export").onclick = () => {
+action($("#export")).onclick = () => {
   modal(
     "Export board",
-    '<button class="primary full" id="exportSVG">SVG vector</button><button class="primary full" id="exportPNG">PNG image</button><button class="primary full" id="exportPDF">PDF / print</button>',
+    () =>
+      '<button class="primary full" id="exportSVG">SVG vector</button><button class="primary full" id="exportPNG">PNG image</button><button class="primary full" id="exportPDF">PDF / print</button>',
+    {},
   );
-  $("#exportSVG").onclick = () =>
+  action($("#exportSVG")).onclick = () =>
     download(
       new Blob([exportSVG().xml], { type: "image/svg+xml" }),
       "mirro-board.svg",
     );
-  $("#exportPNG").onclick = () => {
+  action($("#exportPNG")).onclick = () => {
     const s = exportSVG(),
       img = new Image();
     img.onload = () => {
@@ -1271,7 +1321,7 @@ $("#export").onclick = () => {
     img.onerror = () => toast("PNG export failed");
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s.xml);
   };
-  $("#exportPDF").onclick = () => {
+  action($("#exportPDF")).onclick = () => {
     const win = window.open("", "_blank");
     if (win) {
       win.document.write(exportSVG().xml);
@@ -1280,34 +1330,39 @@ $("#export").onclick = () => {
     }
   };
 };
-$("#help").onclick = () =>
+const shortcuts = [
+  "N then Enter — Add a note at the center",
+  "Tab then Enter — Edit a focused object",
+  "V — Select",
+  "H — Pan",
+  "N — Sticky note",
+  "R — Rectangle",
+  "O — Ellipse",
+  "T — Text",
+  "C — Connector",
+  "F — Frame",
+  "Ctrl / Cmd + Z — Undo",
+  "Ctrl / Cmd + Shift + Z — Redo",
+  "Delete — Delete selected",
+  "Shift + click — Multi-select",
+  "Ctrl + scroll — Zoom",
+  "Double-click — Edit text",
+];
+action($("#help")).onclick = () =>
   modal(
     "Keyboard shortcuts",
-    [
-      "N then Enter — Add a note at the center",
-      "Tab then Enter — Edit a focused object",
-      "V — Select",
-      "H — Pan",
-      "N — Sticky note",
-      "R — Rectangle",
-      "O — Ellipse",
-      "T — Text",
-      "C — Connector",
-      "F — Frame",
-      "Ctrl / Cmd + Z — Undo",
-      "Ctrl / Cmd + Shift + Z — Redo",
-      "Delete — Delete selected",
-      "Shift + click — Multi-select",
-      "Ctrl + scroll — Zoom",
-      "Double-click — Edit text",
-    ]
-      .map((t) => '<div class="item">' + esc(t) + "</div>")
-      .join(""),
+    () =>
+      shortcuts.map((t) => '<div class="item">' + esc(t) + "</div>").join(""),
+    { shortcuts },
   );
-$("#more").onclick = () => {
+action($("#more")).onclick = () => {
   $("#help").click();
 };
 async function loadBoard(id) {
+  window.mirroReplica?.reset();
+  disconnectLive?.();
+  outbox?.close();
+  outbox = undefined;
   if (innerWidth < 760) $("#closePanel").click();
   initialized = false;
   board = id;
@@ -1339,6 +1394,25 @@ async function loadBoard(id) {
       render();
     }
   } catch {}
+  if (window.mirroOutbox) {
+    try {
+      const box = await window.mirroOutbox(
+        "mirro-pending-" + user.id + "-" + id,
+      );
+      if (board !== id) {
+        box?.close();
+        return;
+      }
+      if (box) {
+        outbox = box;
+        box.add(queue);
+        queue = box.pending();
+        updateLocal(queue);
+      }
+    } catch {
+      /* Local storage remains available when IndexedDB is disabled. */
+    }
+  }
   if (meta.initial) {
     for (const o of meta.initial.objects) {
       const stamp = meta.initial.stamps[o._base];
@@ -1354,6 +1428,7 @@ async function loadBoard(id) {
     delete meta.initial;
   }
   initialized = true;
+  disconnectLive = window.mirroLive?.(board, token, syncNow);
   status(queue.length ? "Syncing…" : "All changes saved");
   if (queue.length) syncNow();
   fit();
@@ -1365,7 +1440,8 @@ async function boardsModal() {
   const [r, ws] = await Promise.all([api("boards"), api("workspaces")]);
   modal(
     "Your boards",
-    '<div class="workspace-label">WORKSPACES & BOARDS</div>' +
+    () =>
+      '<div class="workspace-label">WORKSPACES & BOARDS</div>' +
       r.boards
         .map(
           (b) =>
@@ -1392,13 +1468,14 @@ async function boardsModal() {
       '<option value="">Create workspace…</option></select><input id="workspaceName" placeholder="Workspace name" ' +
       (ws.workspaces.length ? "hidden" : "") +
       '><label>New board</label><input id="newName" placeholder="Board name"><select id="template"><option value="">Blank canvas</option><option value="demo">Product discovery</option><option value="journey">User journey</option><option value="retro">Retrospective</option></select><button id="createBoard" class="primary full">Create board</button>',
+    { boards: r.boards, workspaces: ws.workspaces },
   );
   $$("[data-board]").forEach(
-    (b) => (b.onclick = () => loadBoard(b.dataset.board)),
+    (b) => (action(b).onclick = () => loadBoard(b.dataset.board)),
   );
   $("#workspace").onchange = () =>
     ($("#workspaceName").hidden = !!$("#workspace").value);
-  $("#createBoard").onclick = async () => {
+  action($("#createBoard")).onclick = async () => {
     const workspace =
       $("#workspace").value ||
       (await api("workspaces", "POST", { name: $("#workspaceName").value })).id;
@@ -1410,51 +1487,57 @@ async function boardsModal() {
     loadBoard(r.id);
   };
 }
-$("#home").onclick = boardsModal;
-$("#boardTitle").onclick = () => {
+action($("#home")).onclick = boardsModal;
+action($("#boardTitle")).onclick = () => {
   if (role !== "owner") return boardsModal();
   modal(
     "Board settings",
-    '<input id="rename" value="' +
+    () =>
+      '<input id="rename" value="' +
       esc(meta.name) +
       '"><button id="renameSave" class="primary full">Rename board</button><button id="allBoards" class="full">All boards</button>',
+    { name: meta.name },
   );
-  $("#renameSave").onclick = async () => {
+  action($("#renameSave")).onclick = async () => {
     await api(bp(), "PATCH", { name: $("#rename").value });
     meta.name = $("#rename").value;
     $("#boardTitle").innerHTML =
       esc(meta.name) + ' <span class="chev">⌄</span>';
     closeModal();
   };
-  $("#allBoards").onclick = boardsModal;
+  action($("#allBoards")).onclick = boardsModal;
 };
-$("#profile").onclick = () => {
+action($("#profile")).onclick = () => {
   modal(
     "Account",
-    "<p>Signed in as <b>" +
+    () =>
+      "<p>Signed in as <b>" +
       esc(user?.name) +
       '</b></p><label for="authName">Name (for new account)</label><input id="authName" placeholder="Your name"><label for="email">Email</label><input id="email" type="email"><label for="password">Password</label><input id="password" type="password"><div class="row"><button id="login" class="primary">Sign in</button><button id="register" class="primary">Register and keep boards</button></div><button id="signout" class="full">Sign out</button>',
+    { user },
   );
   const registered = !!user?.email;
   $("#register").hidden = registered;
-  const recovery = document.createElement("button");
+  const recovery = controls ? $("#recovery") : document.createElement("button");
   recovery.className = "full";
   recovery.textContent = registered
     ? "Create recovery code"
     : "Reset password with code";
-  $("#modalBody").append(recovery);
-  recovery.onclick = () => {
+  if (!controls) $("#modalBody").append(recovery);
+  action(recovery).onclick = () => {
     modal(
       registered ? "Create recovery code" : "Reset password",
-      (registered
-        ? "<p>This replaces your previous code.</p>"
-        : '<label for="recoveryCode">Recovery code</label><input id="recoveryCode" autocomplete="off">') +
+      () =>
+        (registered
+          ? "<p>This replaces your previous code.</p>"
+          : '<label for="recoveryCode">Recovery code</label><input id="recoveryCode" autocomplete="off">') +
         '<label for="recoveryPassword">' +
         (registered ? "Current" : "New") +
         ' password</label><input id="recoveryPassword" type="password"><button class="primary full" id="submitRecovery">Continue</button>',
+      { registered },
     );
     const submit = $("#submitRecovery");
-    submit.onclick = async () => {
+    action(submit).onclick = async () => {
       submit.disabled = true;
       try {
         const result = await api(
@@ -1468,9 +1551,11 @@ $("#profile").onclick = () => {
         if (registered)
           modal(
             "Save your one-time code",
-            '<p>Store this privately. You will only see it once.</p><input aria-label="Recovery code" readonly value="' +
+            () =>
+              '<p>Store this privately. You will only see it once.</p><input aria-label="Recovery code" readonly value="' +
               esc(result.code) +
               '">',
+            { code: result.code },
           );
         else {
           closeModal();
@@ -1502,9 +1587,9 @@ $("#profile").onclick = () => {
       toast(e.message);
     }
   };
-  $("#login").onclick = () => authenticate("login");
-  $("#register").onclick = () => authenticate("register");
-  $("#signout").onclick = async () => {
+  action($("#login")).onclick = () => authenticate("login");
+  action($("#register")).onclick = () => authenticate("register");
+  action($("#signout")).onclick = async () => {
     if (queue.length)
       return toast("Wait for your edits to sync before signing out.");
     try {
@@ -1512,6 +1597,8 @@ $("#profile").onclick = () => {
     } catch (e) {
       if (e.status !== 401) return toast("Sign out failed. Please retry.");
     }
+    outbox?.close();
+    disconnectLive?.();
     initialized = false;
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith("mirro-offline-" + user.id + "-")) {
@@ -1590,7 +1677,17 @@ window.addEventListener("storage", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) syncNow();
 });
-setInterval(syncNow, 650);
+let idleTicks = 0;
+setInterval(() => {
+  if (
+    queue.length ||
+    document.documentElement.dataset.live !== "connected" ||
+    ++idleTicks >= 7
+  ) {
+    idleTicks = 0;
+    syncNow();
+  }
+}, 650);
 setInterval(presence, 500);
 window.addEventListener("resize", render);
 window.addEventListener("online", () => (initialized ? syncNow() : init()));
@@ -1599,3 +1696,4 @@ window.addEventListener("offline", () =>
 );
 window.addEventListener("beforeunload", storeLocal);
 init();
+export {};

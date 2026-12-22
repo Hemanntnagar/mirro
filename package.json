@@ -15,7 +15,12 @@
     "test:postgres": "bash tests/postgres.sh",
     "test:d1": "node tests/d1.mjs",
     "journeys": "node tests/journeys.mjs",
-    "benchmark": "node tests/load.mjs"
+    "benchmark": "node tests/load.mjs",
+    "check:workspace": "turbo run test typecheck --filter=@mirro/*",
+    "start:api": "node apps/api/server.mjs",
+    "start:worker": "node apps/api/worker.mjs",
+    "build:web": "turbo run build --filter=@mirro/web",
+    "test:stack": "bash tests/compose.sh"
   },
   "engines": {
     "node": ">=24"
@@ -31,7 +36,9 @@
     "miniflare": "^4.20260730.0",
     "playwright-core": "^1.57.0",
     "prettier": "^3.10.3",
+    "turbo": "^2.5.0",
     "typescript": "^7.1.2",
     "web-vitals": "^6.2.3"
-  }
+  },
+  "packageManager": "pnpm@12.15.0"
 }

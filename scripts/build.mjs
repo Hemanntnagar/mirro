@@ -9,9 +9,12 @@ const assets = Object.fromEntries(
 const ai = fs
   .readFileSync("src/ai.js", "utf8")
   .replace(/export (async )?function/g, "$1function");
+const statements = fs
+  .readFileSync("src/sqlite-statements.js", "utf8")
+  .replace("export const", "const");
 const core = fs
   .readFileSync("src/core.js", "utf8")
-  .replace(/^import .*\n/, "")
+  .replace(/^import .*\n/gm, "")
   .replace(/export async function handle/, "async function handle");
 const headers = Object.fromEntries(
   JSON.parse(fs.readFileSync("vercel.json", "utf8")).headers[0].headers.map(
@@ -26,6 +29,8 @@ if (!headers["Content-Security-Policy"].includes("'sha256-" + hash + "'"))
   throw Error("Update vercel.json bootstrap hash to sha256-" + hash);
 const worker =
   ai +
+  "\n" +
+  statements +
   "\n" +
   core +
   "\nconst ASSETS=" +

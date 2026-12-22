@@ -1,0 +1,12 @@
+{
+  "globalDependencies": ["public/index.html", "vercel.json"],
+  "tasks": {
+    "test": { "cache": false },
+    "build": {
+      "dependsOn": ["^build"],
+      "env": ["API_ORIGIN", "LIVE_ORIGIN", "NEXT_TELEMETRY_DISABLED"],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
+    "typecheck": { "dependsOn": ["^typecheck"] }
+  }
+}

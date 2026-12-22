@@ -6,7 +6,7 @@ New browser sessions use an HttpOnly, SameSite=Strict cookie scoped to /api with
 
 Registered sessions last seven days and guests last 365 days. Guest registration preserves the account ID and boards. Signing out or losing guest credentials can permanently remove access. Logout clears synchronized caches for that user on this device and leaves pending queues intact. Offline data is local and unencrypted. Avoid shared devices.
 
-Password hashes use PBKDF2-SHA256 with random salt and 600,000 iterations. Login upgrades older 100,000-iteration hashes. Generate a recovery code after registration by confirming the current password. Store it privately. Only a digest is persisted. Regeneration replaces the prior code. Successful reset consumes it and revokes account sessions. There is no email recovery or verified identity fallback.
+The migrated PostgreSQL runtime uses Better Auth for credential hashing and verification. It upgrades previous PBKDF2 credentials after successful verification. Standalone SQLite and D1 retain their original password format. Generate a recovery code after registration by confirming the current password. Store it privately. Only a digest is persisted. Regeneration replaces the prior code. Successful reset consumes it and revokes account sessions. There is no email recovery or verified identity fallback.
 
 Shared SQL counters enforce fixed one-minute windows across instances using the same database. Auth and evaluation share 60 requests per address, AI allows ten per account. Unknown addresses share a fallback bucket. Old counters are pruned during new bucket creation. Session and invite creation prune expired timestamped records. Untimed invites are rejected. Existing grants remain.
 

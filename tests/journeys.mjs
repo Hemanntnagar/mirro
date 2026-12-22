@@ -18,6 +18,8 @@ try {
   await p.goto(base);
   await p.waitForURL("**/board/*");
   await p.locator(".object").first().waitFor();
+  if (process.env.MIRRO_CANVAS)
+    await p.locator("#paint canvas").first().waitFor();
   await p.waitForFunction(() => window.metrics.LCP !== undefined);
   const check = async () => {
     const report = await new AxeBuilder({ page: p })
@@ -128,6 +130,56 @@ try {
   await p.waitForURL(boardUrl);
   await p.getByText("Keyboard edit", { exact: true }).waitFor();
   console.log("Guest ownership, logout, recovery and login passed");
+  if (process.env.MIRRO_CANVAS) {
+    assert.equal(
+      await p.locator("#toolbar button:not([data-slot=button])").count(),
+      0,
+    );
+    assert.equal(await p.locator('script[src="/app.js"]').count(), 0);
+    await p.click("[data-tool=rect]");
+    assert.equal(
+      await p.locator("#toolbar .active").getAttribute("data-tool"),
+      "rect",
+    );
+    await p.click("[data-tool=select]");
+  }
+  await p.click("#boardTitle");
+  await p.fill("#rename", "Temporary edit");
+  await p.click("#modalClose");
+  await p.click("#boardTitle");
+  assert.notEqual(await p.inputValue("#rename"), "Temporary edit");
+  await p.click("#allBoards");
+  await p.locator("[data-board]").first().waitFor();
+  await p.click("#modalClose");
+  await p.click("#share");
+  await p.selectOption("#inviteRole", "viewer");
+  await p.click("#createInvite");
+  await p.waitForFunction(() =>
+    document.querySelector("#inviteLink").value.includes("invite="),
+  );
+  await p.click("#modalClose");
+  await p.click("#history");
+  await p.fill("#checkpointName", "Before review");
+  await p.click("#saveVersion");
+  await p.getByText("Before review", { exact: true }).waitFor();
+  await p.click("#sideClose");
+  await p.getByText("Keyboard edit", { exact: true }).click();
+  await p.click("#color");
+  await p.locator("[data-color]").first().click();
+  await p.click("#commentSelect");
+  await p.fill("#commentText", "Check this");
+  await p.click("#sendComment");
+  await p.getByText("Check this", { exact: true }).waitFor();
+  assert.equal(await p.inputValue("#commentText"), "");
+  await p.click("[data-resolve]");
+  await p.getByText("Reopen", { exact: true }).waitFor();
+  await p.click("#sideClose");
+  await p.click("#notify");
+  await p.locator("#sideTitle").getByText("Notifications").waitFor();
+  await p.click("#sideClose");
+  console.log(
+    "Editor controls, dialogs, invites, history and comment resolution passed",
+  );
   const mobile = await browser.newPage({
     hasTouch: true,
     isMobile: true,

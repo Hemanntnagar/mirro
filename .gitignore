@@ -6,3 +6,8 @@ node_modules/
 .env.*
 .DS_Store
 !.env.example
+
+.turbo/
+.next/
+*.tsbuildinfo
+next-env.d.ts

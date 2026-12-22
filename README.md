@@ -1,5 +1,7 @@
 # Mirro
 
+See the [migration guide](MIGRATION.md) for the Next.js, Fastify and PostgreSQL stack, integration tests and rollback. The development instructions below cover the original runtime.
+
 [Open the live board](https://mirro-whiteboard.vercel.app) · [Source](https://github.com/Hemanntnagar/mirro)
 
 Open the app to get a guest workspace. Use the avatar to register and retain your guest boards, or sign in to another account. After registration, open Account and create a one-time recovery code. Save it privately. Click the Mirro logo to switch boards or create a workspace. Share creates a role-specific link valid for seven days. Open it in another browser profile to simulate another person.
@@ -17,7 +19,7 @@ Open the app to get a guest workspace. Use the avatar to register and retain you
 Use Node 24 and Chrome. SQLite is built into Node. No cloud database is needed locally.
 
 ```sh
-npm ci
+pnpm install --frozen-lockfile
 npm run build
 npm test
 EVAL_ENABLED=true npm start

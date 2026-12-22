@@ -1,0 +1,16 @@
+{
+  "name": "@mirro/contracts",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --ignoreConfig --noEmit --skipLibCheck --target esnext --module nodenext index.ts"
+  },
+  "dependencies": {
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "vitest": "^4"
+  }
+}

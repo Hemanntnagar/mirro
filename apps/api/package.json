@@ -1,0 +1,18 @@
+{
+  "name": "@mirro/api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "^5",
+    "@mirro/contracts": "workspace:*",
+    "drizzle-orm": "^0.45",
+    "pg": "^8",
+    "prom-client": "^15",
+    "bullmq": "^5",
+    "ioredis": "^5",
+    "better-auth": "^1.4",
+    "@hocuspocus/server": "^3",
+    "@hocuspocus/extension-redis": "^3",
+    "yjs": "^13"
+  }
+}

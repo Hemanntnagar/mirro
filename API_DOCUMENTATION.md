@@ -18,3 +18,9 @@ GET or POST /comments with object, text and optional parent for creation. PATCH 
 ## Account lifecycle
 
 For web sessions send X-Mirro-Session with value browser and matching Origin on auth requests. Preserve the cookie and send the returned marker as the Bearer value. Other API clients continue to receive a bearer credential. POST /auth/register with keepGuest set to true and a guest credential to retain ownership. POST /auth/recovery-code with the current password while authenticated to issue a replacement one-time code. POST /auth/recover with code and a new password to consume it, revoke current sessions and reset the password. Sign in again afterwards. New share codes expire after seven days. Untimed links require reissue.
+
+## Fastify synchronization extension
+
+For the migrated client, GET `/api/boards/{board}/sync?since={cursor}&format=yjs` returns a cursor and a base64-encoded Yjs update in `delta` when events are available. Decode it into a board-specific document and read the `edits` map keyed by stamp. Empty polls and snapshot resets keep the existing JSON response. Reset the client replica when replacing the snapshot. Requests without the format parameter keep the original JSON event stream.
+
+The Hocuspocus endpoint at `/api/live` accepts the board ID as the document name and the current session marker or bearer as the provider token. The browser must use the configured public origin. The read-only versions map signals committed changes. Fetch authorized deltas to retrieve the actual edits.

@@ -1,19 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-const port = 38920;
+const port = process.env.MIRRO_TEST_POSTGRES === "1" ? 38921 : 38920;
 const base = process.env.BASE_URL || "http://localhost:" + port;
 if (!process.env.BASE_URL) {
-  const server = spawn(process.execPath, ["scripts/local.mjs"], {
-    env: {
-      ...process.env,
-      OPENAI_API_KEY: "",
-      PORT: String(port),
-      DB_FILE: ":memory:",
-      EVAL_ENABLED: "true",
+  const server = spawn(
+    process.execPath,
+    [process.env.MIRRO_SERVER || "scripts/local.mjs"],
+    {
+      env: {
+        ...process.env,
+        OPENAI_API_KEY: "",
+        PORT: String(port),
+        DB_FILE: ":memory:",
+        EVAL_ENABLED: "true",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
     },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  );
   await new Promise((resolve, reject) => {
     server.stderr.pipe(process.stderr);
     server.stdout.on("data", (x) => {
@@ -48,6 +52,13 @@ test("roles, simultaneous independent edits, offline conflict merge, history, AI
       b = "boards/" + board_id;
     for (const path of ["health", "ready"])
       assert.equal((await call(path)).status, 200);
+    if (
+      process.env.MIRRO_CANVAS ||
+      (process.env.MIRRO_SERVER &&
+        process.env.DATABASE_URL &&
+        process.env.BETTER_AUTH_SECRET)
+    )
+      assert.match(owner_token, /^\d{13}\.ba\./);
     const browserGuest = await fetch(base + "/api/auth/guest", {
       method: "POST",
       headers: { "X-Mirro-Session": "browser", Origin: new URL(base).origin },

@@ -1,11 +1,11 @@
 name: Mirro checks
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -19,8 +19,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
+      - run: npm install -g pnpm@12.15.0
+      - run: pnpm install --frozen-lockfile
+      - run: npm run check:workspace
+      - run: node --test tests/replica.mjs tests/operations.mjs
       - run: npm run lint && npm run typecheck && npm run build && node --check dist/server/index.js
       - run: npm run coverage
       - run: npm run test:d1
@@ -29,11 +31,32 @@ jobs:
           MIRRO_TEST_POSTGRES: '1'
           DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
       - name: Chrome collaboration tests
+        run: bash tests/regression.sh
+      - name: Fastify and Better Auth against PostgreSQL
         run: |
-          PORT=38761 DB_FILE=:memory: EVAL_ENABLED=true node scripts/local.mjs &
-          pid=$!
-          trap 'kill "$pid"' EXIT
-          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:38761/api/ready
-          npm run browser
-          npm run journeys
-          npm run benchmark
+          export BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
+          npm test
+          MIRRO_TEST_POSTGRES=1 node tests/upgrade.mjs
+        env:
+          MIRRO_SERVER: apps/api/server.mjs
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      - name: Compose integration, Chrome, k6 and monitoring
+        run: bash tests/compose.sh
+
+      - name: Package verified runtime for manual delivery
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          docker build -t "mirro:${{ github.sha }}" .
+          docker save "mirro:${{ github.sha }}" | gzip > mirro-image.tar.gz
+          sha256sum mirro-image.tar.gz > mirro-image.sha256
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: mirro-${{ github.sha }}
+          path: |
+            mirro-image.tar.gz
+            mirro-image.sha256
+            compose.yaml
+            ops/
+            MIGRATION.md
+          retention-days: 7

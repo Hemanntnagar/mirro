@@ -1,0 +1,13 @@
+@import "tailwindcss/theme";
+@import "tailwindcss/utilities";
+#app {
+  height: 100%;
+}
+#__next {
+  height: 100%;
+}
+#objects.konva-enabled .object:not(.frame):not(.text) {
+  background: transparent !important;
+  border-color: transparent;
+  box-shadow: none;
+}

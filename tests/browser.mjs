@@ -69,7 +69,32 @@ try {
   await pages[1].context().setOffline(true);
   await add(pages[1], 0);
   await add(pages[2], 1);
-  await pages[1].context().setOffline(false);
+  if (process.env.MIRRO_CANVAS) {
+    const tab = pages[1];
+    await tab.waitForFunction(() =>
+      Boolean(document.documentElement.dataset.revision),
+    );
+    await tab.waitForFunction(
+      () => document.documentElement.dataset.live === "connected",
+    );
+    await tab.waitForFunction(() =>
+      document.querySelector("#status").textContent.includes("Offline"),
+    );
+    await tab.evaluate(async () => {
+      const stores = await indexedDB.databases();
+      if (!stores.some((db) => db.name.startsWith("mirro-pending-")))
+        throw Error("IndexedDB outbox missing");
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("mirro-offline-")) localStorage.removeItem(key);
+    });
+    await tab.route("**/sync", (r) => r.abort());
+    await tab.context().setOffline(false);
+    await tab.reload();
+    await tab.waitForFunction(() =>
+      document.querySelector("#status").textContent.includes("Offline"),
+    );
+    await tab.unroute("**/sync");
+  } else await pages[1].context().setOffline(false);
   await count(8);
   await pages[0].locator("[data-ai=summary]").click();
   await count(9);

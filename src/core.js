@@ -1,4 +1,5 @@
 import { facilitate } from "./ai.js";
+import { sqliteStatements } from "./sqlite-statements.js";
 const roles = ["owner", "editor", "commenter", "viewer"],
   types = ["sticky", "rect", "ellipse", "text", "connector", "frame"];
 const fields = new Set([
@@ -29,11 +30,14 @@ const json = (data, status = 200) =>
 const error = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
 };
-const q = (db, sql, ...args) => db.prepare(sql).bind(...args);
-const all = async (db, sql, ...args) =>
-  (await q(db, sql, ...args).all()).results;
-const first = (db, sql, ...args) => q(db, sql, ...args).first();
-const run = (db, sql, ...args) => q(db, sql, ...args).run();
+const q = (db, operation, ...args) =>
+  db.operation
+    ? db.operation(operation, args)
+    : db.prepare(sqliteStatements[operation]).bind(...args);
+const all = async (db, operation, ...args) =>
+  (await q(db, operation, ...args).all()).results;
+const first = (db, operation, ...args) => q(db, operation, ...args).first();
+const run = (db, operation, ...args) => q(db, operation, ...args).run();
 const token = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
     x.toString(16).padStart(2, "0"),
@@ -66,8 +70,14 @@ async function hashPassword(password, salt = "v2-" + token()) {
     ).join("")
   );
 }
+async function legacyPassword(plain, encoded) {
+  return (
+    !encoded.startsWith("ba:") &&
+    (await hashPassword(plain, encoded.split(":")[0])) === encoded
+  );
+}
 // Bind the expiry to the random bearer value through the stored digest.
-async function sessionKey(req) {
+async function sessionKey(req, db) {
   let t = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
   if (t?.startsWith("browser.")) {
     const cookie = req.headers
@@ -80,10 +90,16 @@ async function sessionKey(req) {
   }
   if (!t) error("Sign in required", 401);
   if (/^[a-f0-9]{64}$/.test(t)) return [t, t]; // legacy guests only
-  if (!/^\d{13}\.[a-f0-9]{64}$/.test(t) || Number(t.split(".")[0]) <= now())
+  if (
+    !/^\d{13}\.(?:ba\.)?[a-f0-9]{64}$/.test(t) ||
+    Number(t.split(".")[0]) <= now()
+  )
     error("Invalid session", 401);
   const hashed = await digest(t);
-  return [t.slice(0, 13) + ":" + hashed, hashed];
+  const key = t.slice(0, 13) + ":" + hashed;
+  if (t.includes(".ba.") && !(await db.auth?.valid(key)))
+    error("Invalid session", 401);
+  return [key, hashed];
 }
 async function digest(t) {
   const bytes = await crypto.subtle.digest(
@@ -98,75 +114,40 @@ async function digest(t) {
   );
 }
 async function authenticate(db, req) {
-  const t = await sessionKey(req);
-  const user = await first(
-    db,
-    "SELECT a.id,a.name,a.email FROM sessions s JOIN accounts a ON s.account_id=a.id WHERE s.token IN (?,?) AND (a.email IS NULL OR s.token LIKE '_____________:v2:%' OR s.token LIKE 'v2:%')",
-    ...t,
-  );
+  const t = await sessionKey(req, db);
+  const user = await first(db, "sessionUser", ...t);
   if (!user) error("Invalid session", 401);
   return user;
 }
 async function permit(db, req, board, allowed = roles) {
-  const token = await sessionKey(req);
-  const user = await first(
-    db,
-    "SELECT a.id,a.name,a.email,g.role FROM sessions s JOIN accounts a ON a.id=s.account_id LEFT JOIN grants g ON g.account=a.id AND g.board=? WHERE s.token IN (?,?) AND (a.email IS NULL OR s.token LIKE '_____________:v2:%' OR s.token LIKE 'v2:%')",
-    board,
-    ...token,
-  );
+  const token = await sessionKey(req, db);
+  const user = await first(db, "boardUser", board, ...token);
   if (!user) error("Invalid session", 401);
   if (!allowed.includes(user.role)) error("Forbidden", 403);
   return user;
 }
-async function session(db, user, days = 7) {
-  await run(
-    db,
-    "DELETE FROM sessions WHERE token LIKE '_____________:v2:%' AND token<?",
-    String(now()),
-  );
-  const t = now() + days * 86400000 + "." + token();
-  await run(
-    db,
-    "INSERT INTO sessions VALUES(?,?)",
-    t.slice(0, 13) + ":" + (await digest(t)),
-    user,
-  );
+async function session(db, user, days = 7, version = undefined) {
+  await run(db, "expireSessions", String(now()));
+  const expires = now() + days * 86400000;
+  const t = expires + (db.auth ? ".ba." : ".") + token();
+  const key = t.slice(0, 13) + ":" + (await digest(t));
+  await run(db, "addSession", key, user);
+  if (db.auth) await db.auth.issue(user, key, new Date(expires), version);
   return t;
 }
 async function createBoard(db, user, name = "Untitled board", workspace) {
   const board = uid();
   let ws = workspace;
   if (ws) {
-    if (
-      !(await first(
-        db,
-        "SELECT id FROM workspaces WHERE id=? AND owner=?",
-        ws,
-        user,
-      ))
-    )
+    if (!(await first(db, "ownedWorkspace", ws, user)))
       error("Workspace not found", 403);
   } else {
     ws = uid();
-    await run(
-      db,
-      "INSERT INTO workspaces VALUES(?,?,?)",
-      ws,
-      "My workspace",
-      user,
-    );
+    await run(db, "addWorkspace", ws, "My workspace", user);
   }
   await db.batch([
-    q(
-      db,
-      "INSERT INTO boards VALUES(?,?,?,?)",
-      board,
-      ws,
-      String(name).slice(0, 150),
-      now(),
-    ),
-    q(db, "INSERT INTO grants VALUES(?,?,?)", board, user, "owner"),
+    q(db, "addBoard", board, ws, String(name).slice(0, 150), now()),
+    q(db, "addGrant", board, user, "owner"),
   ]);
   return board;
 }
@@ -176,13 +157,7 @@ const rowsToObjects = (rows) =>
     .filter((o) => !o.deleted);
 async function objects(db, board) {
   if (db.objectList) return JSON.parse(await db.objectList(board));
-  return rowsToObjects(
-    await all(
-      db,
-      "SELECT object,json_group_object(field,json(value)) AS data FROM cells WHERE board=? GROUP BY object",
-      board,
-    ),
-  );
+  return rowsToObjects(await all(db, "groupedObjects", board));
 }
 function sanitize(patch, create = false) {
   let result = {};
@@ -245,7 +220,7 @@ async function apply(db, board, actor, edits) {
     const opStatements = [
       q(
         db,
-        "INSERT OR IGNORE INTO events(board,op,payload,created) VALUES(?,?,?,?)",
+        "appendEvent",
         board,
         board + ":" + actor + ":" + op,
         encoded,
@@ -256,7 +231,7 @@ async function apply(db, board, actor, edits) {
       opStatements.push(
         q(
           db,
-          "INSERT INTO cells(board,object,field,value,stamp) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM events WHERE op=? AND payload=?) ON CONFLICT(board,object,field) DO UPDATE SET value=excluded.value,stamp=excluded.stamp WHERE excluded.stamp > cells.stamp",
+          "appendCell",
           board,
           e.id,
           key,
@@ -277,24 +252,14 @@ async function apply(db, board, actor, edits) {
   // Materialized field registers are the compact state. Periodically retain a
   // bounded suffix of the operation log; stale replicas request a full snapshot.
   if (edits.length) {
-    const cutoff = await first(
-      db,
-      "SELECT seq FROM events WHERE board=? ORDER BY seq DESC LIMIT 1 OFFSET 2500",
-      board,
-    );
+    const cutoff = await first(db, "compactionCheck", board);
     if (cutoff) {
       await snapshot(db, board, "Automatic checkpoint");
       await run(
         db,
-        "DELETE FROM events WHERE board=? AND seq<=?",
+        "trimEvents",
         board,
-        (
-          await first(
-            db,
-            "SELECT seq FROM events WHERE board=? ORDER BY seq DESC LIMIT 1 OFFSET 2000",
-            board,
-          )
-        )?.seq || cutoff.seq,
+        (await first(db, "compactionCutoff", board))?.seq || cutoff.seq,
       );
     }
   }
@@ -303,15 +268,7 @@ async function apply(db, board, actor, edits) {
 async function snapshot(db, board, name) {
   const data = await objects(db, board);
   const id = uid();
-  await run(
-    db,
-    "INSERT INTO versions VALUES(?,?,?,?,?)",
-    id,
-    board,
-    name,
-    now(),
-    JSON.stringify(data),
-  );
+  await run(db, "addVersion", id, board, name, now(), JSON.stringify(data));
   return id;
 }
 async function initialState(db, board) {
@@ -331,17 +288,8 @@ async function initialState(db, board) {
 async function sync(db, board, since) {
   if (since) {
     const a = await db.batch([
-      q(
-        db,
-        "SELECT COALESCE(MAX(seq),0) AS cursor,COALESCE(MIN(seq),0) AS oldest FROM events WHERE board=?",
-        board,
-      ),
-      q(
-        db,
-        "SELECT seq,payload FROM events WHERE board=? AND seq>? ORDER BY seq LIMIT 1500",
-        board,
-        since,
-      ),
+      q(db, "eventBounds", board),
+      q(db, "eventRange", board, since),
     ]);
     const meta = a[0].results[0],
       rows = a[1].results;
@@ -352,16 +300,8 @@ async function sync(db, board, since) {
       };
   }
   const full = await db.batch([
-    q(
-      db,
-      "SELECT COALESCE(MAX(seq),0) AS cursor FROM events WHERE board=?",
-      board,
-    ),
-    q(
-      db,
-      "SELECT object,json_group_object(field,json(value)) AS data,json_group_object(field,stamp) AS stamps FROM cells WHERE board=? GROUP BY object",
-      board,
-    ),
+    q(db, "cursor", board),
+    q(db, "snapshot", board),
   ]);
   return {
     cursor: full[0].results[0].cursor,
@@ -456,17 +396,13 @@ async function api(req, env, ctx) {
     method = req.method;
   if (path === "/api/health" && method === "GET") return json({ ok: true });
   if (path === "/api/ready" && method === "GET") {
-    await first(db, "SELECT id FROM accounts LIMIT 1");
+    await first(db, "ready");
     return json({ ok: true });
   }
   if (!["GET", "POST", "PATCH"].includes(method))
     error("Method not allowed", 405);
   if (path === "/api/auth/logout" && method === "POST") {
-    await run(
-      db,
-      "DELETE FROM sessions WHERE token IN (?,?)",
-      ...(await sessionKey(req)),
-    );
+    await run(db, "logout", ...(await sessionKey(req, db)));
     return json({ ok: true });
   }
   const body = async () => {
@@ -499,27 +435,14 @@ async function api(req, env, ctx) {
     const accounts = {};
     for (const role of roles) {
       const id = uid();
-      await run(
-        db,
-        "INSERT INTO accounts(id,name) VALUES(?,?)",
-        id,
-        role[0].toUpperCase() + role.slice(1),
-      );
+      await run(db, "addGuest", id, role[0].toUpperCase() + role.slice(1));
       accounts[role] = { id, token: await session(db, id) };
     }
     const board = await createBoard(db, accounts.owner.id, "Evaluation board");
     await db.batch(
       roles
         .slice(1)
-        .map((role) =>
-          q(
-            db,
-            "INSERT INTO grants VALUES(?,?,?)",
-            board,
-            accounts[role].id,
-            role,
-          ),
-        ),
+        .map((role) => q(db, "addGrant", board, accounts[role].id, role)),
     );
     return json(
       {
@@ -535,7 +458,7 @@ async function api(req, env, ctx) {
     const b = await body(),
       id = uid(),
       name = String(b.name || "Guest designer").slice(0, 50);
-    await run(db, "INSERT INTO accounts(id,name) VALUES(?,?)", id, name);
+    await run(db, "addGuest", id, name);
     return json({ token: await session(db, id, 365), user: { id, name } });
   }
   if (path === "/api/auth/register" && method === "POST") {
@@ -551,22 +474,29 @@ async function api(req, env, ctx) {
       b.password.length < 8
     )
       error("Valid email and password of at least 8 characters required");
-    if (await first(db, "SELECT id FROM accounts WHERE email=?", email))
+    if (await first(db, "emailOwner", email))
       error("Email already in use", 409);
     const name = String(b.name || email.split("@")[0]).slice(0, 50);
+    if (db.auth) {
+      const guest = b.keepGuest === true ? await authenticate(db, req) : null;
+      if (guest?.email) error("Already registered", 409);
+      const user = { id: guest?.id ?? uid(), name, email };
+      const version = await db.auth.register(user, b.password, !!guest);
+      return json({ user, token: await session(db, user.id, 7, version) }, 201);
+    }
     if (b.keepGuest === true) {
       const guest = await authenticate(db, req);
       if (guest.email) error("Already registered", 409);
       const updated = await first(
         db,
-        "UPDATE accounts SET name=?,email=?,password=? WHERE id=? AND email IS NULL RETURNING id",
+        "upgradeGuest",
         name,
         email,
         await hashPassword(b.password),
         guest.id,
       );
       if (!updated) error("Account changed", 409);
-      await run(db, "DELETE FROM sessions WHERE account_id=?", guest.id);
+      await run(db, "revokeSessions", guest.id);
       return json(
         {
           token: await session(db, guest.id),
@@ -578,7 +508,7 @@ async function api(req, env, ctx) {
     const id = uid();
     const inserted = await first(
       db,
-      "INSERT INTO accounts VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id",
+      "register",
       id,
       name,
       email,
@@ -593,11 +523,17 @@ async function api(req, env, ctx) {
   if (path === "/api/auth/recovery-code" && method === "POST") {
     const user = await authenticate(db, req);
     const { password } = await body();
-    const account = await first(
-      db,
-      "SELECT password FROM accounts WHERE id=?",
-      user.id,
-    );
+    if (db.auth) {
+      const code = token();
+      await db.auth.issueCode(
+        user.id,
+        password,
+        await digest(code),
+        legacyPassword,
+      );
+      return json({ code });
+    }
+    const account = await first(db, "password", user.id);
     if (
       !account?.password ||
       typeof password !== "string" ||
@@ -607,12 +543,7 @@ async function api(req, env, ctx) {
     )
       error("Confirm your current password", 401);
     const code = token();
-    await run(
-      db,
-      "INSERT INTO recovery_codes(account,digest) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET digest=excluded.digest",
-      user.id,
-      await digest(code),
-    );
+    await run(db, "saveCode", user.id, await digest(code));
     return json({ code });
   }
   if (path === "/api/auth/recover" && method === "POST") {
@@ -626,42 +557,19 @@ async function api(req, env, ctx) {
     )
       error("Provide a recovery code and a new password of 8–1024 characters");
     const key = await digest(code);
-    const match = await first(
-      db,
-      "SELECT account FROM recovery_codes WHERE digest=?",
-      key,
-    );
+    const match = await first(db, "findCode", key);
     if (!match) error("Invalid recovery code", 401);
+    if (db.auth) {
+      await db.auth.reset(match.account, key, password);
+      return json({ ok: true });
+    }
     const hash = await hashPassword(password);
     // A unique new password hash ties revocation to the winning reset in this transaction.
     const result = await db.batch([
-      q(
-        db,
-        "UPDATE accounts SET password=? WHERE id=? AND EXISTS (SELECT 1 FROM recovery_codes WHERE account=? AND digest=?)",
-        hash,
-        match.account,
-        match.account,
-        key,
-      ),
-      q(
-        db,
-        "DELETE FROM sessions WHERE account_id=? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND password=?)",
-        match.account,
-        match.account,
-        hash,
-      ),
-      q(
-        db,
-        "DELETE FROM recovery_codes WHERE account=? AND digest=?",
-        match.account,
-        key,
-      ),
-      q(
-        db,
-        "SELECT id FROM accounts WHERE id=? AND password=?",
-        match.account,
-        hash,
-      ),
+      q(db, "resetPassword", hash, match.account, match.account, key),
+      q(db, "revokeAfterReset", match.account, match.account, hash),
+      q(db, "consumeCode", match.account, key),
+      q(db, "confirmReset", match.account, hash),
     ]);
     if (!result[3].results.length) error("Invalid recovery code", 401);
     return json({ ok: true });
@@ -670,11 +578,19 @@ async function api(req, env, ctx) {
     const b = await body(),
       u = await first(
         db,
-        "SELECT * FROM accounts WHERE email=?",
+        "accountByEmail",
         String(b.email || "")
           .trim()
           .toLowerCase(),
       );
+    if (db.auth) {
+      const version = await db.auth.verify(u, b.password, legacyPassword);
+      if (!version) error("Invalid login", 401);
+      return json({
+        token: await session(db, u.id, 7, version),
+        user: { id: u.id, name: u.name, email: u.email },
+      });
+    }
     if (
       typeof b.password !== "string" ||
       b.password.length > 1024 ||
@@ -688,7 +604,7 @@ async function api(req, env, ctx) {
     if (!u.password.startsWith("v2-"))
       await run(
         db,
-        "UPDATE accounts SET password=? WHERE id=? AND password=?",
+        "refreshPassword",
         await hashPassword(b.password),
         u.id,
         u.password,
@@ -708,7 +624,7 @@ async function api(req, env, ctx) {
         id = uid();
       await run(
         db,
-        "INSERT INTO workspaces VALUES(?,?,?)",
+        "addWorkspace",
         id,
         String(b.name || "Workspace").slice(0, 100),
         user.id,
@@ -716,11 +632,7 @@ async function api(req, env, ctx) {
       return json({ id });
     }
     return json({
-      workspaces: await all(
-        db,
-        "SELECT * FROM workspaces WHERE owner=?",
-        user.id,
-      ),
+      workspaces: await all(db, "workspaces", user.id),
     });
   }
   if (path === "/api/boards") {
@@ -762,45 +674,25 @@ async function api(req, env, ctx) {
       return json({ id: board, board_id: board }, 201);
     }
     return json({
-      boards: await all(
-        db,
-        "SELECT b.*,g.role,w.name AS workspace_name FROM boards b JOIN grants g ON b.id=g.board JOIN workspaces w ON w.id=b.workspace WHERE g.account=? ORDER BY b.created DESC",
-        user.id,
-      ),
+      boards: await all(db, "boards", user.id),
     });
   }
   if (path.startsWith("/api/invite/")) {
     if (method !== "POST") error("Method not allowed", 405);
     const user = await authenticate(db, req),
       code = path.split("/").pop(),
-      inv = await first(db, "SELECT * FROM invites WHERE code=?", code);
+      inv = await first(db, "invite", code);
     if (!inv || !/^\d{13}\./.test(code) || Number(code.split(".")[0]) <= now())
       error("Invite not found or expired", 404);
-    await run(
-      db,
-      "INSERT OR IGNORE INTO grants VALUES(?,?,?)",
-      inv.board,
-      user.id,
-      inv.role,
-    );
-    const grant = await first(
-      db,
-      "SELECT role FROM grants WHERE board=? AND account=?",
-      inv.board,
-      user.id,
-    );
+    await run(db, "acceptInvite", inv.board, user.id, inv.role);
+    const grant = await first(db, "role", inv.board, user.id);
     return json({ board_id: inv.board, role: grant.role });
   }
   if (path === "/api/notifications") {
     const u = await authenticate(db, req);
-    if (method === "POST")
-      await run(db, "UPDATE notifications SET read=1 WHERE account=?", u.id);
+    if (method === "POST") await run(db, "markRead", u.id);
     return json({
-      notifications: await all(
-        db,
-        "SELECT * FROM notifications WHERE account=? ORDER BY created DESC LIMIT 100",
-        u.id,
-      ),
+      notifications: await all(db, "notifications", u.id),
     });
   }
   const m = path.match(/^\/api\/boards\/([^/]+)(?:\/(.*))?$/);
@@ -832,13 +724,13 @@ async function api(req, env, ctx) {
       const b = await body();
       await run(
         db,
-        "UPDATE boards SET name=? WHERE id=?",
+        "renameBoard",
         String(b.name || "Untitled board").slice(0, 150),
         board,
       );
     }
     return json({
-      ...(await first(db, "SELECT * FROM boards WHERE id=?", board)),
+      ...(await first(db, "board", board)),
       role: u.role,
       user: u,
       ...(url.searchParams.has("initial")
@@ -864,14 +756,7 @@ async function api(req, env, ctx) {
   if (route.startsWith("objects/") && method === "PATCH") {
     edit();
     const id = route.split("/")[1];
-    if (
-      !(await first(
-        db,
-        "SELECT object FROM cells WHERE board=? AND object=? LIMIT 1",
-        board,
-        id,
-      ))
-    )
+    if (!(await first(db, "objectExists", board, id)))
       error("Object not found", 404);
     await apply(db, board, u.id, [{ id, patch: sanitize(await body()) }]);
     return json({ id });
@@ -894,7 +779,7 @@ async function api(req, env, ctx) {
     if (method === "POST" && typeof b.client === "string")
       await run(
         db,
-        "INSERT INTO presence VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(board,client) DO UPDATE SET x=excluded.x,y=excluded.y,seen=excluded.seen",
+        "setPresence",
         board,
         b.client.slice(0, 100),
         u.id,
@@ -905,44 +790,27 @@ async function api(req, env, ctx) {
         now(),
       );
     return json({
-      users: await all(
-        db,
-        "SELECT * FROM presence WHERE board=? AND seen>?",
-        board,
-        now() - 10000,
-      ),
+      users: await all(db, "presence", board, now() - 10000),
     });
   }
   if (route === "share") {
     if (u.role !== "owner") error("Forbidden", 403);
     const b = await body();
     if (!roles.slice(1).includes(b.role)) error("Invalid role");
-    await run(
-      db,
-      "DELETE FROM invites WHERE code LIKE '_____________.%' AND code<?",
-      String(now()),
-    );
+    await run(db, "expireInvites", String(now()));
     const code = now() + 7 * 86400000 + "." + token();
-    await run(db, "INSERT INTO invites VALUES(?,?,?)", code, board, b.role);
+    await run(db, "addInvite", code, board, b.role);
     return json({ code, url: url.origin + "/?invite=" + code });
   }
   if (route === "members") {
     return json({
-      members: await all(
-        db,
-        "SELECT a.id,a.name,g.role FROM grants g JOIN accounts a ON g.account=a.id WHERE board=?",
-        board,
-      ),
+      members: await all(db, "members", board),
     });
   }
   if (route === "comments") {
     if (method === "GET")
       return json({
-        comments: await all(
-          db,
-          "SELECT * FROM comments WHERE board=? ORDER BY created",
-          board,
-        ),
+        comments: await all(db, "comments", board),
       });
     if (u.role === "viewer") error("Forbidden", 403);
     const b = await body(),
@@ -950,7 +818,7 @@ async function api(req, env, ctx) {
     if (typeof b.text !== "string" || !b.text.trim()) error("Comment required");
     await run(
       db,
-      "INSERT INTO comments(id,board,object,account,name,text,parent,created) VALUES(?,?,?,?,?,?,?,?)",
+      "addComment",
       id,
       board,
       String(b.object || ""),
@@ -960,11 +828,7 @@ async function api(req, env, ctx) {
       b.parent || null,
       now(),
     );
-    const members = await all(
-      db,
-      "SELECT a.id,a.name FROM grants g JOIN accounts a ON a.id=g.account WHERE board=?",
-      board,
-    );
+    const members = await all(db, "mentionCandidates", board);
     for (const member of members)
       if (
         member.id !== u.id &&
@@ -972,7 +836,7 @@ async function api(req, env, ctx) {
       )
         await run(
           db,
-          "INSERT INTO notifications(id,account,board,text,created) VALUES(?,?,?,?,?)",
+          "notify",
           uid(),
           member.id,
           board,
@@ -984,23 +848,13 @@ async function api(req, env, ctx) {
   if (route.startsWith("comments/") && method === "PATCH") {
     if (u.role === "viewer") error("Forbidden", 403);
     const b = await body();
-    await run(
-      db,
-      "UPDATE comments SET resolved=? WHERE board=? AND id=?",
-      b.resolved ? 1 : 0,
-      board,
-      route.split("/")[1],
-    );
+    await run(db, "resolve", b.resolved ? 1 : 0, board, route.split("/")[1]);
     return json({ ok: true });
   }
   if (route === "versions") {
     if (method === "GET")
       return json({
-        versions: await all(
-          db,
-          "SELECT id,name,created FROM versions WHERE board=? ORDER BY created DESC",
-          board,
-        ),
+        versions: await all(db, "versions", board),
       });
     edit();
     const b = await body(),
@@ -1013,12 +867,7 @@ async function api(req, env, ctx) {
   }
   if (route.startsWith("versions/") && method === "POST") {
     edit();
-    const version = await first(
-      db,
-      "SELECT * FROM versions WHERE board=? AND id=?",
-      board,
-      route.split("/")[1],
-    );
+    const version = await first(db, "version", board, route.split("/")[1]);
     if (!version) error("Version not found", 404);
     await snapshot(db, board, "Before restore");
     const old = await objects(db, board),
@@ -1047,27 +896,10 @@ async function api(req, env, ctx) {
       error("Invalid selection");
     await limit(db, "ai:" + u.id, 10);
     const id = uid();
-    await run(
-      db,
-      "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)",
-      id,
-      board,
-      u.id,
-      kind,
-      "queued",
-      0,
-      null,
-      now(),
-    );
+    await run(db, "addJob", id, board, u.id, kind, "queued", 0, null, now());
     const work = (async () => {
       try {
-        await run(
-          db,
-          "UPDATE jobs SET status=?,progress=? WHERE id=?",
-          "running",
-          25,
-          id,
-        );
+        await run(db, "startJob", "running", 25, id);
         const os = await objects(db, board),
           result = await (env.facilitate || facilitate)(
             env,
@@ -1076,7 +908,7 @@ async function api(req, env, ctx) {
             String(b.prompt || "").slice(0, 2000),
             b.ids,
           );
-        await run(db, "UPDATE jobs SET progress=75 WHERE id=?", id);
+        await run(db, "jobProgress", id);
         const before = Object.fromEntries(os.map((o) => [o.id, o]));
         const edits = result.edits.map((o) => ({
           id: o.id || uid(),
@@ -1090,7 +922,7 @@ async function api(req, env, ctx) {
           if (before[c.object])
             await run(
               db,
-              "INSERT INTO comments(id,board,object,account,name,text,created) VALUES(?,?,?,?,?,?,?)",
+              "addAiComment",
               uid(),
               board,
               c.object,
@@ -1102,7 +934,7 @@ async function api(req, env, ctx) {
         }
         await run(
           db,
-          "UPDATE jobs SET status=?,progress=?,result=? WHERE id=?",
+          "completeJob",
           "done",
           100,
           JSON.stringify({
@@ -1122,7 +954,7 @@ async function api(req, env, ctx) {
       } catch (e) {
         await run(
           db,
-          "UPDATE jobs SET status=?,result=? WHERE id=?",
+          "failJob",
           "failed",
           JSON.stringify({ error: "Facilitator failed" }),
           id,
@@ -1133,12 +965,7 @@ async function api(req, env, ctx) {
     return json({ id }, 202);
   }
   if (route.startsWith("ai/")) {
-    const j = await first(
-      db,
-      "SELECT * FROM jobs WHERE board=? AND id=?",
-      board,
-      route.split("/")[1],
-    );
+    const j = await first(db, "job", board, route.split("/")[1]);
     if (!j) error("Job not found", 404);
     if (
       ["running", "queued"].includes(j.status) &&
@@ -1146,18 +973,13 @@ async function api(req, env, ctx) {
     ) {
       await run(
         db,
-        "UPDATE jobs SET status='failed',result=? WHERE id=? AND status IN ('running','queued')",
+        "expireJob",
         JSON.stringify({
           error: "Worker interrupted. Review board changes before retrying.",
         }),
         j.id,
       );
-      const latest = await first(
-        db,
-        "SELECT * FROM jobs WHERE board=? AND id=?",
-        board,
-        j.id,
-      );
+      const latest = await first(db, "job", board, j.id);
       return json({
         ...latest,
         result: latest.result ? JSON.parse(latest.result) : null,
@@ -1171,16 +993,12 @@ async function limit(db, key, max) {
   const period = Math.floor(now() / 60000);
   const row = await first(
     db,
-    `INSERT INTO quotas(bucket,period,hits) VALUES(?,?,1)
- ON CONFLICT(bucket) DO UPDATE SET period=excluded.period,
- hits=CASE WHEN quotas.period=excluded.period THEN quotas.hits+1 ELSE 1 END
- RETURNING hits`,
+    "hitQuota",
     await digest(period + ":" + key),
     period,
   );
   if (row.hits > max) error("Please retry later", 429);
-  if (row.hits === 1)
-    await run(db, "DELETE FROM quotas WHERE period<?", period - 1);
+  if (row.hits === 1) await run(db, "expireQuotas", period - 1);
 }
 // The public marker binds a tab to a cookie without exposing the bearer to browser storage.
 async function browserSession(req, response, path) {
