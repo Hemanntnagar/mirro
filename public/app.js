@@ -392,6 +392,21 @@ function render() {
   updateButtons();
 }
 function updateButtons() {
+  const hint = $('[data-ai="cluster"] small');
+  const count = [...selected].filter(
+    (id) => objs.get(id)?.type === "sticky" && !objs.get(id).deleted,
+  ).length;
+  const scope = !selected.size
+    ? "Group all notes by theme"
+    : count
+      ? "Group " +
+        count +
+        " selected " +
+        (count === 1 ? "note" : "notes") +
+        " by theme"
+      : "Select notes or clear your selection";
+  if (hint.textContent !== scope) hint.textContent = scope;
+
   if (controls)
     return controls.update({
       tool,
@@ -591,7 +606,24 @@ async function presence() {
     postingPresence = false;
   }
 }
+const hints = {
+  sticky: "Click to place a note. Double-click it to write.",
+  text: "Click to add a label. Double-click to edit it.",
+  rect: "Click to place a rectangle. Double-click to name it.",
+  ellipse: "Click to place an ellipse. Drag its corner to resize.",
+  frame: "Click to add a frame. Resize it around related ideas.",
+  connector: "Click the starting shape, then the destination. Esc cancels.",
+  comment: "Click an object to read or add comments.",
+  pan: "Drag the board to move around. Press V to select again.",
+};
 function setTool(t) {
+  connectorStart = null;
+  if (!canEdit() && !["select", "pan", "comment"].includes(t))
+    return toast("Only editors and owners can add objects.");
+  if (hints[t]) toast(hints[t]);
+  else if (hints[tool] && $("#toast").textContent === hints[tool])
+    $("#toast").classList.add("hidden");
+
   tool = t;
   scene.style.cursor =
     t === "pan" ? "grab" : t === "select" ? "default" : "crosshair";
@@ -841,7 +873,6 @@ scene.addEventListener(
 $$("[data-tool]").forEach(
   (b) =>
     (action(b).onclick = () => {
-      connectorStart = null;
       setTool(b.dataset.tool);
     }),
 );
@@ -1220,6 +1251,13 @@ async function runAI(kind) {
     $("#prompt").focus();
     return toast("Describe a diagram first");
   }
+  if (
+    kind === "critique" &&
+    ![...objs.values()].some(
+      (o) => !o.deleted && ["rect", "ellipse"].includes(o.type),
+    )
+  )
+    return toast("Add a rectangle or ellipse, or generate a diagram first.");
   if (pendingAI) return;
   pendingAI = true;
   updateButtons();
@@ -1230,6 +1268,8 @@ async function runAI(kind) {
   p.value = 5;
   $("#progressText").textContent = "Queued…";
   $("#resultText").textContent = "";
+  $("#reviewLinks").replaceChildren();
+  result.scrollIntoView({ block: "nearest" });
   try {
     const { id } = await api(bp("ai"), "POST", {
       kind,
@@ -1257,7 +1297,30 @@ async function runAI(kind) {
           updateButtons();
         }
         await syncNow();
+        if (board !== jobBoard) return;
         fit();
+        for (const comment of r.comments || []) {
+          const id = comment.object;
+          const button = document.createElement("button");
+          button.textContent =
+            "View thread · " + (objs.get(id)?.text || "Unnamed shape");
+          button.onclick = () => {
+            const shape = objs.get(id);
+            if (!shape || shape.deleted)
+              return toast("This shape was removed.");
+            selected = new Set([id]);
+            setTool("select");
+            camera = {
+              z: 1,
+              x: (scene.clientWidth - shape.w) / 2 - shape.x,
+              y: (scene.clientHeight - shape.h) / 2 - shape.y,
+            };
+            updateCamera();
+            showComments(id).catch((e) => toast(e.message));
+          };
+          $("#reviewLinks").append(button);
+        }
+        result.scrollIntoView({ block: "nearest" });
         return;
       }
       if (j.status === "failed")
@@ -1461,13 +1524,65 @@ const shortcuts = [
   "Ctrl + scroll — Zoom",
   "Double-click — Edit text",
 ];
-action($("#help")).onclick = () =>
+action($("#help")).onclick = () => {
+  const guide = [
+    [
+      "Your access · " + role,
+      {
+        owner:
+          "You can edit, restore versions and invite teammates. Share creates a link for the role you choose.",
+        editor: "You can change the canvas, run the facilitator and comment.",
+        commenter:
+          "Select Comment, then click an object to start a thread or reply. You can move around without changing the canvas.",
+        viewer:
+          "Drag with the hand tool to explore. Click the zoom percentage to see the whole board. Ask the owner for an editor link to make changes.",
+      }[role],
+    ],
+    [
+      "Start a brainstorm",
+      "Choose Sticky note and click the board. Double-click to write. In supported browsers, the microphone turns one spoken idea into a shared sticky.",
+    ],
+    [
+      "Organize ideas",
+      "Drag across empty space to select a group. Shift-click to add more. Cluster stickies moves the selected notes into labeled frames. Clear the selection to group every note.",
+    ],
+    [
+      "Draw a system",
+      "Name two shapes, then use Connector to click the source and destination. The arrow follows when you move either shape. Or enter Client → API → Database in the diagram prompt and choose Generate diagram.",
+    ],
+    [
+      "Review and discuss",
+      "Critique design adds questions to shapes. Open a thread from the result, reply or type @ followed by a member’s display name. Check the bell for mentions.",
+    ],
+    [
+      "Keep a record",
+      "Summarize board adds an editable recap. Save a checkpoint in Version history before a big change. Restore affects everyone. Undo and Redo apply to your own canvas edits.",
+    ],
+    [
+      "Work offline",
+      "Keep the board open while disconnected. Edits wait in this browser and sync when you reconnect. Wait for the saved status before leaving.",
+    ],
+  ];
   modal(
-    "Keyboard shortcuts",
+    "Board guide & shortcuts",
     () =>
+      guide
+        .map(
+          ([title, body], i) =>
+            '<details class="guide" ' +
+            (i === 0 ? "open" : "") +
+            "><summary>" +
+            esc(title) +
+            "</summary><p>" +
+            esc(body) +
+            "</p></details>",
+        )
+        .join("") +
+      "<h3>Keyboard shortcuts</h3>" +
       shortcuts.map((t) => '<div class="item">' + esc(t) + "</div>").join(""),
-    { shortcuts },
+    { guide, shortcuts },
   );
+};
 const moreTools = document.createElement("div");
 moreTools.id = "moreTools";
 moreTools.popover = "auto";
@@ -1476,7 +1591,7 @@ for (const [id, label] of [
   ["notify", "Notifications"],
   ["history", "Version history"],
   ["export", "Export board"],
-  ["help", "Keyboard shortcuts"],
+  ["help", "Board guide & shortcuts"],
 ]) {
   const item = document.createElement("button");
   item.textContent = label;
@@ -1506,6 +1621,11 @@ async function loadBoard(id) {
   meta = await api(bp() + "?initial=1");
   user = meta.user;
   role = meta.role;
+  $("#aiResult").classList.add("hidden");
+  $("#reviewLinks").replaceChildren();
+  $(".ai-foot").textContent = canEdit()
+    ? "Everyone sees the results. Undo reverses canvas edits. Review comments stay in their threads."
+    : "Only editors and owners can run the facilitator. Ask the board owner for an editor link.";
   $("#boardTitle").innerHTML = esc(meta.name) + ' <span class="chev">⌄</span>';
   $("#roleLabel").textContent = role[0].toUpperCase() + role.slice(1);
   $("#profile").textContent = user.name[0].toUpperCase();

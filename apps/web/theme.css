@@ -11,3 +11,7 @@
   border-color: transparent;
   box-shadow: none;
 }
+/* Canvas coordinates must override Tailwind's sticky positioning utility. */
+#objects .object.sticky {
+  position: absolute;
+}

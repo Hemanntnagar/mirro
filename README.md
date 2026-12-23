@@ -14,6 +14,8 @@ Sticky notes use the bundled Latin subset of Kalam under the [SIL Open Font Lice
 
 ## Walkthrough
 
+Open **? → Board guide & shortcuts** for guidance based on your role. After **Critique design**, choose **View thread** to jump to a reviewed shape and reply. Canvas undo leaves discussion threads intact.
+
 1. Create a retrospective board. Press N and click to place a sticky note. Double-click to edit. Shift-click several notes and select **Cluster stickies**. Use Alt-drag to pan, Ctrl or Cmd plus the wheel to zoom and the zoom percentage to fit.
 2. Invite an editor, commenter and viewer. Edit different fields of the same note. Turn one client's network off with the tab open, move a note, then reconnect. The other client should receive the move.
 3. Click the comment tool and choose a note. Mention another board member using @ followed by their display name. The recipient can open the bell to read notifications.
@@ -37,7 +39,7 @@ Visit http://localhost:3000. PORT and DB_FILE override the port and SQLite file.
 BASE_URL=http://localhost:3000 node tests/browser.mjs
 ```
 
-The API suite starts an in-memory instance unless BASE_URL is set. Both suites create test accounts and boards. Use an evaluation environment. The browser suite opens six isolated Chrome contexts, checks presence, reconnect, summary undo/redo, then times navigation to a seeded 2,000-object board through two animation frames. It checks visible nodes and the total count. This is a single load measurement, not a percentile or frame-rate benchmark.
+The API suite starts an in-memory instance unless BASE_URL is set. Both suites create test accounts and boards. Use an evaluation environment. The browser suite opens ten isolated Chrome contexts, checks presence, reconnect, summary undo/redo, then times navigation to a seeded 2,000-object board through two animation frames. It checks visible nodes and the total count. This is a single load measurement, not a percentile or frame-rate benchmark.
 
 ## Evaluation API
 

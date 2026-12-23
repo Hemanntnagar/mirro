@@ -1006,3 +1006,38 @@ input::placeholder {
   width: 100%;
   padding: 11px;
 }
+.guide {
+  border-bottom: 1px solid #e5e5ef;
+}
+.guide summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font-weight: 600;
+}
+.guide[open] summary {
+  color: #5945c5;
+}
+.guide p {
+  margin: 0 0 14px;
+  line-height: 1.55;
+}
+#reviewLinks button {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  background: white;
+  color: #5141aa;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: 10px;
+  text-align: left;
+}
+#resultText {
+  overflow-wrap: anywhere;
+}
+.toast {
+  pointer-events: none;
+  width: max-content;
+  max-width: 90vw;
+}

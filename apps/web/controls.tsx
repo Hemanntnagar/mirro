@@ -17,7 +17,7 @@ type DialogView =
   | { title: "Account"; user: { name: string; email?: string } }
   | { title: "Create recovery code" | "Reset password"; registered: boolean }
   | { title: "Save your one-time code"; code: string }
-  | { title: "Keyboard shortcuts"; shortcuts: string[] }
+  | { title: "Board guide & shortcuts"; guide: string[][]; shortcuts: string[] }
   | { title: "Export board" };
 type PanelView =
   | {
@@ -160,9 +160,16 @@ function DialogBody({ view: v }: { view: DialogView }) {
           ))}
         </>
       );
-    case "Keyboard shortcuts":
+    case "Board guide & shortcuts":
       return (
         <>
+          {v.guide.map(([title, body], i) => (
+            <details key={title} className="guide" open={i === 0}>
+              <summary>{title}</summary>
+              <p>{body}</p>
+            </details>
+          ))}
+          <h3>Keyboard shortcuts</h3>
           {v.shortcuts.map((text) => (
             <div key={text} className="item">
               {text}

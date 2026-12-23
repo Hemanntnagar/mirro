@@ -115,7 +115,11 @@ export function Editor() {
             data-icon="comment"
             title="Comment"
           ></Control>
-          <Control id="voice" data-icon="mic" title="Voice to sticky"></Control>
+          <Control
+            id="voice"
+            data-icon="mic"
+            title="Voice to sticky — speak one idea to create a shared note"
+          ></Control>
           <Control id="more" data-icon="more" title="More tools"></Control>
         </div>
         <div className="board-tag">
@@ -162,7 +166,7 @@ export function Editor() {
           <Control
             id="help"
             data-icon="help"
-            title="Keyboard shortcuts"
+            title="Board guide & shortcuts"
           ></Control>
         </div>
         <aside id="assistant" className="panel">
@@ -185,7 +189,7 @@ export function Editor() {
               <span className="ai-tile purple" data-icon="layers"></span>
               <span>
                 <b>Cluster stickies</b>
-                <small>Organize ideas into themes</small>
+                <small>Group all notes by theme</small>
               </span>
               <span className="option-arrow">›</span>
             </Control>
@@ -193,7 +197,9 @@ export function Editor() {
               <span className="ai-tile blue" data-icon="diagram"></span>
               <span>
                 <b>Text to diagram</b>
-                <small>Build editable architecture</small>
+                <small>
+                  Describe a flow to create editable shapes and arrows
+                </small>
               </span>
               <span className="option-arrow">›</span>
             </Control>
@@ -201,7 +207,7 @@ export function Editor() {
               <span className="ai-tile green" data-icon="list"></span>
               <span>
                 <b>Summarize board</b>
-                <small>Turn ideas into action items</small>
+                <small>Add a recap with decisions and next steps</small>
               </span>
               <span className="option-arrow">›</span>
             </Control>
@@ -209,7 +215,7 @@ export function Editor() {
               <span className="ai-tile orange" data-icon="comment"></span>
               <span>
                 <b>Critique design</b>
-                <small>Get feedback on your system</small>
+                <small>Post review comments on diagram shapes</small>
               </span>
               <span className="option-arrow">›</span>
             </Control>
@@ -228,12 +234,14 @@ export function Editor() {
               </Control>
             </div>
             <div id="aiResult" className="hidden result">
-              <div id="progressText"></div>
+              <div id="progressText" role="status"></div>
               <progress id="progress" max="100" value="0"></progress>
               <p id="resultText"></p>
+              <div id="reviewLinks"></div>
             </div>
             <div className="ai-foot">
-              Results are editable and shared with everyone on this board.
+              Everyone sees the results. Undo reverses canvas edits. Review
+              comments stay in their threads.
             </div>
           </div>
         </aside>

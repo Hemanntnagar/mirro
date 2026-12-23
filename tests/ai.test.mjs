@@ -94,3 +94,19 @@ test("retro suggestions distinguish completed work and critique specific compone
   const result = draft("critique", [{ ...note, type: "rect", text: "Redis" }]);
   assert.match(result.comments[0].text, /cache misses/);
 });
+
+test("recaps separate decisions, problems and solutions without inventing outcomes", () => {
+  const notes = ["We agreed to ship", "Slow login", "Proposed workaround"].map(
+    (text) => ({ ...note, text }),
+  );
+  const { summary } = draft("summary", notes);
+  assert.match(
+    summary,
+    /Decisions\n• We agreed to ship\n\nProblems\n• Slow login\n\nSolutions\n• Proposed workaround/,
+  );
+  assert.match(draft("summary", []).summary, /Decisions\nNone recorded/);
+  assert.equal(
+    draft("critique", [{ ...note, type: "ellipse" }]).comments[0].object,
+    note.id,
+  );
+});

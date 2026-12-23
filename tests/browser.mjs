@@ -26,7 +26,7 @@ const { code } = await post(path + "/share", owner_token, { role: "editor" });
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const pages = await Promise.all(
-    Array.from({ length: 6 }, async (_, i) => {
+    Array.from({ length: 10 }, async (_, i) => {
       const p = await browser.newPage({
         viewport: { width: 1440, height: 900 },
       });
@@ -48,7 +48,7 @@ try {
   );
   async function add(p, i) {
     await p.locator("[data-tool=sticky]").click();
-    await p.mouse.click(160 + (i % 3) * 255, 210 + Math.floor(i / 3) * 220);
+    await p.mouse.click(160 + (i % 5) * 175, 210 + Math.floor(i / 5) * 220);
   }
   async function count(n) {
     await Promise.all(
@@ -62,9 +62,9 @@ try {
     );
   }
   await Promise.all(pages.map(add));
-  await count(6);
+  await count(10);
   await pages[0].waitForFunction(
-    () => document.querySelectorAll(".remote-cursor").length >= 5,
+    () => document.querySelectorAll(".remote-cursor").length >= 9,
   );
   await pages[1].context().setOffline(true);
   await add(pages[1], 0);
@@ -95,18 +95,29 @@ try {
     );
     await tab.unroute("**/sync");
   } else await pages[1].context().setOffline(false);
-  await count(8);
+  await count(12);
   await pages[0].locator("[data-ai=summary]").click();
-  await count(9);
+  await count(13);
   await pages[0].locator("#undo").click();
-  await count(8);
+  await count(12);
   assert.equal(await pages[0].locator(".object.text").count(), 0);
   await pages[0].locator("#redo").click();
-  await count(9);
+  await count(13);
   await pages[0].locator(".object.text").first().waitFor();
   console.log(
-    "Six collaborators converged after offline edits, AI summary, undo and redo",
+    "Ten collaborators converged after offline edits, AI summary, undo and redo",
   );
+  const owner = pages[0];
+  await owner.locator("#help").click();
+  await owner.getByText("Draw a system", { exact: true }).click();
+  await owner.getByText(/Name two shapes/).waitFor();
+  await owner.locator("#modalClose").click();
+  await owner.locator("#prompt").fill("Client → API → Database");
+  await owner.locator("#generate").click();
+  await owner.locator(".object.rect").first().waitFor();
+  await owner.locator("[data-ai=critique]").click();
+  await owner.locator("#reviewLinks button").first().click();
+  await owner.locator(".comment-text").first().waitFor();
   const batch = await post("eval/session");
   for (let i = 0; i < 2000; i += 100)
     await post("boards/" + batch.board_id + "/sync", batch.owner_token, {

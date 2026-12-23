@@ -53,7 +53,12 @@ try {
   await p.mouse.down();
   await p.mouse.move(note.x + note.width * 1.5, note.y + note.height * 0.8);
   await p.mouse.up();
+  await p.locator(".sticky.selected").nth(1).waitFor();
   assert.equal(await p.locator(".sticky.selected").count(), 2);
+  assert.match(
+    await p.textContent("[data-ai=cluster] small"),
+    /2 selected notes/,
+  );
   await p.mouse.click(note.x - 4, note.y - 4);
   await p.keyboard.press("n");
   await p.keyboard.press("Enter");

@@ -84,7 +84,8 @@
               </marker>
             </defs>
           </svg>
-          <div id="paint"></div><div id="objects"></div>
+          <div id="paint"></div>
+          <div id="objects"></div>
           <div id="cursors"></div>
         </div>
         <div class="toolbar" id="toolbar">
@@ -128,7 +129,11 @@
             data-icon="comment"
             title="Comment"
           ></button
-          ><button id="voice" data-icon="mic" title="Voice to sticky"></button
+          ><button
+            id="voice"
+            data-icon="mic"
+            title="Voice to sticky — speak one idea to create a shared note"
+          ></button
           ><button id="more" data-icon="more" title="More tools"></button>
         </div>
         <div class="board-tag">
@@ -168,7 +173,7 @@
           ><button
             id="help"
             data-icon="help"
-            title="Keyboard shortcuts"
+            title="Board guide & shortcuts"
           ></button>
         </div>
         <aside id="assistant" class="panel">
@@ -191,25 +196,27 @@
               <span class="ai-tile purple" data-icon="layers"></span
               ><span
                 ><b>Cluster stickies</b
-                ><small>Organize ideas into themes</small></span
+                ><small>Group all notes by theme</small></span
               ><span class="option-arrow">›</span></button
             ><button class="ai-option" data-ai="diagram">
               <span class="ai-tile blue" data-icon="diagram"></span
               ><span
                 ><b>Text to diagram</b
-                ><small>Build editable architecture</small></span
+                ><small
+                  >Describe a flow to create editable shapes and arrows</small
+                ></span
               ><span class="option-arrow">›</span></button
             ><button class="ai-option" data-ai="summary">
               <span class="ai-tile green" data-icon="list"></span
               ><span
                 ><b>Summarize board</b
-                ><small>Turn ideas into action items</small></span
+                ><small>Add a recap with decisions and next steps</small></span
               ><span class="option-arrow">›</span></button
             ><button class="ai-option" data-ai="critique">
               <span class="ai-tile orange" data-icon="comment"></span
               ><span
                 ><b>Critique design</b
-                ><small>Get feedback on your system</small></span
+                ><small>Post review comments on diagram shapes</small></span
               ><span class="option-arrow">›</span>
             </button>
             <div class="prompt-area" id="promptArea">
@@ -223,12 +230,14 @@
               </button>
             </div>
             <div id="aiResult" class="hidden result">
-              <div id="progressText"></div>
+              <div id="progressText" role="status"></div>
               <progress id="progress" max="100" value="0"></progress>
               <p id="resultText"></p>
+              <div id="reviewLinks"></div>
             </div>
             <div class="ai-foot">
-              Results are editable and shared with everyone on this board.
+              Everyone sees the results. Undo reverses canvas edits. Review
+              comments stay in their threads.
             </div>
           </div>
         </aside>
@@ -251,11 +260,22 @@
         </div>
       </main>
       <div id="toast" role="status" class="toast hidden"></div>
-      <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="modal-overlay hidden">
+      <div
+        id="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modalTitle"
+        class="modal-overlay hidden"
+      >
         <div class="modal">
           <div class="modal-head">
             <h2 id="modalTitle"></h2>
-            <button class="icon-btn" id="modalClose" aria-label="Close dialog" data-icon="x"></button>
+            <button
+              class="icon-btn"
+              id="modalClose"
+              aria-label="Close dialog"
+              data-icon="x"
+            ></button>
           </div>
           <div id="modalBody"></div>
         </div>
